@@ -1,6 +1,6 @@
 [project]
 name = "wiki-hub"
-version = "6.12.5"
+version = "6.12.6"
 description = "Git-backed knowledge collections for people and agents"
 readme = "README.md"
 requires-python = ">=3.12"

@@ -2,6 +2,18 @@
 
 All notable changes are recorded here. This project follows Semantic Versioning.
 
+## [6.12.6] - 2026-12-06
+
+### Fixed
+
+- Avoid Playwright strict-mode ambiguity on duplicate `Reopening…` status pills in `tests/test_web_browser.py`.
+- Write the `locked` initializing marker on the synthetic admin stub in `tests/test_worktree_ownership.py` so `git fetch` auto-gc cannot prune it before `worktree()` checks it.
+
+### Upgrade
+
+- Action required: none.
+- Rollback: compatible with 6.12.5 application state, catalog, and configuration.
+
 ## [6.12.5] - 2026-12-06
 
 ### Fixed

@@ -5575,6 +5575,7 @@ def test_empty_only_race_cleanup_interrupt_former_root_sentinel_and_per_wiki_pk(
     add_meta = repo / ".git/worktrees" / add_name
     add_meta.mkdir(parents=True)
     (add_meta / "gitdir").write_text(str(add_path / ".git") + "\n", encoding="utf-8")
+    (add_meta / "locked").write_text("initializing\n", encoding="utf-8")
     with pytest.raises(ContentError, match="Unreconciled worktree obligation"):
         store.worktree(wiki, add_name)
     shutil.rmtree(add_meta)

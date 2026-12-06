@@ -1069,7 +1069,7 @@ def test_browser_archive_pending_retry_seals_content(running_web, monkeypatch):
         page.locator("#confirm-apply").click()
         expect(page.locator("#message")).to_contain_text("Content stays sealed")
         page.get_by_role("link", name="Refresh status", exact=True).click()
-        expect(page.get_by_text("Reopening…", exact=True)).to_be_visible()
+        expect(page.get_by_text("Reopening…", exact=True).first).to_be_visible()
         with pytest.raises(Denied):
             service.allowed("reader", "starter")
         monkeypatch.setattr(service.forgejo, "set_archived", original)

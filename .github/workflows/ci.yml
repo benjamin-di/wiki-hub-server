@@ -21,6 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
       - uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils
       - run: uv python install '${{ matrix.python }}'
       - run: git lfs version
       - run: make check
@@ -49,5 +50,5 @@ jobs:
       - uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990
       - run: >-
           uv run --locked --python 3.13 pytest tests/test_windows_credentials.py tests/test_credentials.py
-          tests/test_git_auth.py tests/test_cli.py tests/test_copy_lock.py
-          tests/test_credential_lock.py
+          tests/test_git_auth.py tests/test_copy_lock.py tests/test_credential_lock.py
+      - run: uv run --locked --python 3.13 pytest tests/test_cli.py -k "not sync"

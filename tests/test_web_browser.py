@@ -1052,7 +1052,7 @@ def test_browser_archive_pending_retry_seals_content(running_web, monkeypatch):
         with pytest.raises(Denied):
             service.allowed("reader", "starter")
         page.get_by_role("link", name="Refresh status", exact=True).click()
-        expect(page.get_by_text("Archiving…", exact=True)).to_be_visible()
+        expect(page.get_by_text("Archiving…", exact=True).first).to_be_visible()
         retry = page.get_by_role("button", name="Retry archive", exact=True)
         expect(retry).to_be_visible()
         monkeypatch.setattr(service.forgejo, "set_archived", original)

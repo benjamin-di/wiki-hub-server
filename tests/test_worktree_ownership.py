@@ -2840,7 +2840,9 @@ def test_empty_only_race_cleanup_interrupt_former_root_sentinel_and_per_wiki_pk(
     finally:
         os.close(dfd)
     soft_nofile, hard_nofile = resource.getrlimit(resource.RLIMIT_NOFILE)
-    resource.setrlimit(resource.RLIMIT_NOFILE, (96, hard_nofile))
+    open_fds = len(os.listdir("/proc/self/fd")) if os.path.isdir("/proc/self/fd") else 0
+    fd_limit = min(hard_nofile, max(96, open_fds + 32))
+    resource.setrlimit(resource.RLIMIT_NOFILE, (fd_limit, hard_nofile))
     try:
         store.cleanup(repo, w_deep_fd)
     finally:

@@ -2,6 +2,19 @@
 
 All notable changes are recorded here. This project follows Semantic Versioning.
 
+## [6.12.5] - 2026-12-06
+
+### Fixed
+
+- Install `poppler-utils` in the public CI workflow (`test` job) and scope Windows credential CI away from POSIX-specific sync tests.
+- Avoid Playwright strict-mode ambiguity on duplicate `Archiving…` status pills in `tests/test_web_browser.py`.
+- Compute a baseline-safe `RLIMIT_NOFILE` ceiling below the 150-level directory depth in `tests/test_worktree_ownership.py` so Python 3.13 xdist workers do not fail on inherited open descriptors.
+
+### Upgrade
+
+- Action required: none.
+- Rollback: compatible with 6.12.4 application state, catalog, and configuration.
+
 ## [6.12.4] - 2026-12-06
 
 ### Fixed

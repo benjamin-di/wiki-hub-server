@@ -112,7 +112,8 @@ jobs:
             public_url="https://wiki.example.com",oidc_issuer="https://id.example.com",
             oidc_audience="https://wiki.example.com/mcp",oidc_client_id="wiki-cli",owner_subject="owner",
             forgejo_url="http://git",forgejo_public_url="https://git.example.com",forgejo_username="system",
-            forgejo_password="synthetic-image-smoke-password",ingest_url="http://runner:8100")
+            forgejo_password="synthetic-image-smoke-password",ingest_url="http://runner:8100",
+            extraction_url="http://extractor:8200")
           with TestClient(create_app(settings)) as client:
             assert client.get("/health").status_code==200
             assert client.get("/api/wikis").status_code==401

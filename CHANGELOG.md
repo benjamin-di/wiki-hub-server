@@ -2,6 +2,17 @@
 
 All notable changes are recorded here. This project follows Semantic Versioning.
 
+## [6.12.7] - 2026-12-06
+
+### Fixed
+
+- Supply `extraction_url="http://extractor:8200"` in the public `Release` workflow image smoke test so `create_app(settings)` passes `WIKI_EXTRACTION_URL` validation.
+
+### Upgrade
+
+- Action required: none.
+- Rollback: compatible with 6.12.6 application state, catalog, and configuration.
+
 ## [6.12.6] - 2026-12-06
 
 ### Fixed

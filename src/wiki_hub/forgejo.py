@@ -83,6 +83,22 @@ class Forgejo:
         base = self.settings.forgejo_public_url if public else self.settings.forgejo_url
         return f"{base}/{quote(owner)}/{quote(slug)}.git"
 
+    def branch_tip(self, owner, slug, branch="main", *, timeout=None):
+        """Return the current commit SHA of a branch via Forgejo's lightweight branch API."""
+        kwargs = {"timeout": timeout} if timeout is not None else {}
+        path = f"/repos/{quote(owner, safe='')}/{quote(slug, safe='')}/branches/{quote(branch, safe='')}"
+        response = self.client.get(path, **kwargs)
+        if response.status_code == 404:
+            return None
+        if not response.is_success:
+            raise ForgejoError(f"Cannot check branch tip (HTTP {response.status_code}).")
+        data = self._json(response)
+        if not isinstance(data, dict):
+            return None
+        commit = data.get("commit")
+        sha = commit.get("id") if isinstance(commit, dict) else None
+        return sha if isinstance(sha, str) and sha else None
+
     def delete_repository(self, owner, slug, identifier):
         """Delete a Forgejo repository after verifying its recorded immutable ID.
 

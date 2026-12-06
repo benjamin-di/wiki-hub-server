@@ -8,11 +8,9 @@ import logging
 import os
 import re
 import secrets
-import shlex
 import sqlite3
 import stat
 import subprocess
-import sys
 import tempfile
 from collections import OrderedDict
 from contextlib import closing, contextmanager
@@ -162,6 +160,177 @@ def content_path(path):
     return str(value)
 
 
+_POSIX_ASKPASS_SCRIPT = """#!/bin/sh
+set -eu
+
+[ "$#" -ge 1 ] || exit 1
+[ "${WIKI_GIT_USERNAME+x}" = x ] || exit 1
+[ "${WIKI_GIT_TOKEN+x}" = x ] || exit 1
+[ "${WIKI_GIT_ALLOWED_URLS+x}" = x ] || exit 1
+
+prompt=$1
+case "$prompt" in
+  "Username for '"*) kind=user; rest=${prompt#"Username for '"} ;;
+  "Password for '"*) kind=pass; rest=${prompt#"Password for '"} ;;
+  *) exit 1 ;;
+esac
+
+url=${rest%%\\'*}
+[ "$url" != "$rest" ] || exit 1
+[ -n "$url" ] || exit 1
+suffix=${rest#"$url"}
+case "$suffix" in
+  "':"*) trail=${suffix#"':"} ;;
+  *) exit 1 ;;
+esac
+
+nl='
+'
+cr=$(printf '\\r')
+tab=$(printf '\\t')
+case "$url" in
+  *"$nl"*|*"$cr"*) exit 1 ;;
+esac
+while [ -n "$trail" ]; do
+  case "$trail" in
+    ' '*) trail=${trail#' '} ;;
+    "$tab"*) trail=${trail#"$tab"} ;;
+    *) exit 1 ;;
+  esac
+done
+
+normalize_origin() {
+  u=$1
+  scheme=${u%%://*}
+  [ "$scheme" != "$u" ] || return 1
+  u_rest=${u#*://}
+  case "$scheme" in
+    [Hh][Tt][Tt][Pp]) scheme=http; default_port=80 ;;
+    [Hh][Tt][Tt][Pp][Ss]) scheme=https; default_port=443 ;;
+    *) return 1 ;;
+  esac
+  auth=${u_rest%%/*}
+  auth=${auth%%\\?*}
+  auth=${auth%%#*}
+  [ -n "$auth" ] || return 1
+  hostport=${auth##*@}
+  [ -n "$hostport" ] || return 1
+  case "$hostport" in
+    \\[*\\]*)
+      host=${hostport%%\\]*}
+      [ "$host" != "$hostport" ] || return 1
+      after=${hostport#"$host]"}
+      host=${host#\\[}
+      [ -n "$host" ] || return 1
+      case "$after" in
+        "") port=$default_port ;;
+        :*) port=${after#:} ;;
+        *) return 1 ;;
+      esac
+      ;;
+    *:*:*) return 1 ;;
+    *:*)
+      host=${hostport%:*}
+      port=${hostport##*:}
+      ;;
+    *)
+      host=$hostport
+      port=$default_port
+      ;;
+  esac
+  [ -n "$host" ] || return 1
+  case "$host" in
+    *[[:space:]]*|*\\[*|*\\]*|*"$nl"*|*"$cr"*) return 1 ;;
+  esac
+  if [ -z "$port" ]; then
+    port=$default_port
+  else
+    case "$port" in
+      *[!0-9]*) return 1 ;;
+    esac
+    while [ "${#port}" -gt 1 ] && [ "${port#0}" != "$port" ]; do
+      port=${port#0}
+    done
+    [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || return 1
+  fi
+  case "$host" in
+    *[A-Z]*) host=$(printf '%s' "$host" | tr 'A-Z' 'a-z') ;;
+  esac
+  ORIGIN="${scheme}://${host}:${port}"
+}
+
+trim_ws() {
+  v=$1
+  while [ -n "$v" ]; do
+    case "$v" in
+      ' '*) v=${v#' '} ;;
+      "$tab"*) v=${v#"$tab"} ;;
+      "$nl"*) v=${v#"$nl"} ;;
+      "$cr"*) v=${v#"$cr"} ;;
+      *) break ;;
+    esac
+  done
+  while [ -n "$v" ]; do
+    case "$v" in
+      *' ') v=${v%' '} ;;
+      *"$tab") v=${v%"$tab"} ;;
+      *"$nl") v=${v%"$nl"} ;;
+      *"$cr") v=${v%"$cr"} ;;
+      *) break ;;
+    esac
+  done
+  TRIMMED=$v
+}
+
+normalize_origin "$url" || exit 1
+target_origin=$ORIGIN
+
+trim_ws "$WIKI_GIT_ALLOWED_URLS"
+arr=$TRIMMED
+case "$arr" in
+  \\[*\\]) arr=${arr#\\[}; arr=${arr%\\]} ;;
+  *) exit 1 ;;
+esac
+
+trim_ws "$arr"
+arr=$TRIMMED
+matched=0
+while [ -n "$arr" ]; do
+  case "$arr" in
+    \\"* ) arr=${arr#\\"} ;;
+    *) exit 1 ;;
+  esac
+  item=${arr%%\\"*}
+  [ "$item" != "$arr" ] || exit 1
+  case "$item" in
+    *\\\\*) exit 1 ;;
+  esac
+  arr=${arr#"$item\\""}
+  if [ -n "$item" ]; then
+    normalize_origin "$item" || exit 1
+    if [ "$ORIGIN" = "$target_origin" ]; then
+      matched=1
+    fi
+  fi
+  trim_ws "$arr"
+  arr=$TRIMMED
+  if [ -n "$arr" ]; then
+    case "$arr" in
+      ,*) arr=${arr#,}; trim_ws "$arr"; arr=$TRIMMED; [ -n "$arr" ] || exit 1 ;;
+      *) exit 1 ;;
+    esac
+  fi
+done
+
+[ "$matched" = 1 ] || exit 1
+if [ "$kind" = user ]; then
+  printf '%s\\n' "$WIKI_GIT_USERNAME"
+else
+  printf '%s\\n' "$WIKI_GIT_TOKEN"
+fi
+"""
+
+
 class GitStore:
     def __init__(self, settings, forgejo):
         self.settings, self.forgejo = settings, forgejo
@@ -173,9 +342,7 @@ class GitStore:
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
         settings.workspace_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.askpass = settings.state_dir / "git-askpass"
-        self.askpass.write_text(
-            "#!/bin/sh\nexec " + shlex.quote(sys.executable) + ' -m wiki_hub.git_auth "$@"\n'
-        )
+        self.askpass.write_text(_POSIX_ASKPASS_SCRIPT, encoding="utf-8")
         self.askpass.chmod(0o700)
         # Separate from the catalog: failed/uncertain jobs and anonymous
         # rollback/undo copies retain their removal obligation across restarts.

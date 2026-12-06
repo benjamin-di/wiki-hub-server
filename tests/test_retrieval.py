@@ -1,12 +1,15 @@
 import asyncio
 import sqlite3
+import subprocess
 import threading
 import time
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from fastmcp import Client
 
+from wiki_hub.forgejo import Forgejo, ForgejoError
 from wiki_hub.gitstore import ContentError, GitError
 from wiki_hub.mcp import READ_BUDGET, create_mcp
 from wiki_hub.search import Query, SearchIndex, outline, summary
@@ -389,6 +392,7 @@ async def test_overview_refreshes_share_a_discovery_budget(service, monkeypatch)
     monkeypatch.setattr("wiki_hub.service.time", SimpleNamespace(monotonic=lambda: now[0]))
     monkeypatch.setattr("wiki_hub.service.DISCOVERY_BUDGET", 2.0)
     monkeypatch.setattr("wiki_hub.service.OVERVIEW_BUDGET", 1.0)
+    monkeypatch.setattr("wiki_hub.service.OVERVIEW_CONCURRENCY", 1)
 
     def consume_budget(slug, deadline):
         calls.append(slug)
@@ -639,3 +643,117 @@ async def test_busy_wiki_lock_does_not_hold_fetch_capacity_from_other_searches(s
         await asyncio.gather(holder, *waiting)
     assert scoped["wiki"] == "healthy"
     assert set(unscoped["revisions"]) == {"healthy"} and unscoped["unavailable"] == ["busy"]
+
+
+async def test_list_wikis_uses_bounded_sqlite_connections(service, monkeypatch):
+    for index in range(10):
+        slug = f"wiki-{index:02d}"
+        await service.create("owner", slug, f"Wiki {index:02d}")
+        await service.share("owner", slug, "reader", "read")
+    connects = 0
+    original_connect = service.state.connect
+
+    def counted_connect():
+        nonlocal connects
+        connects += 1
+        return original_connect()
+
+    monkeypatch.setattr(service.state, "connect", counted_connect)
+    listed = await service.list_wikis("owner", include_descriptions=False)
+    assert len(listed) == 10
+    assert all(row["shared_count"] == 1 for row in listed)
+    assert connects <= 15, f"expected bounded SQLite connections for 10 wikis, got {connects}"
+
+
+async def test_overview_uses_cached_description_when_forgejo_tip_sha_is_unchanged(service, monkeypatch):
+    await handbook(service)
+    tip_calls = []
+    git_fetches = []
+    original_run = service.git.run
+
+    def branch_tip(owner, slug, branch="main", *, timeout=None):
+        tip_calls.append((owner, slug, branch))
+        remote = service.forgejo.directory / f"{slug}.git"
+        return subprocess.run(
+            ["git", "rev-parse", f"refs/heads/{branch}"],
+            cwd=remote,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+
+    def counted_run(repo, *args, **kwargs):
+        if args and args[0] == "fetch":
+            git_fetches.append(repo.name)
+        return original_run(repo, *args, **kwargs)
+
+    monkeypatch.setattr(service.forgejo, "branch_tip", branch_tip, raising=False)
+    monkeypatch.setattr(service.git, "run", counted_run)
+
+    first = {row["slug"]: row for row in await service.list_wikis("owner")}["handbook"]["description"]
+    assert first.startswith("Synthetic travel preferences")
+    assert len(git_fetches) == 1
+
+    git_fetches.clear()
+    second = {row["slug"]: row for row in await service.list_wikis("owner")}["handbook"]["description"]
+    assert second == first
+    assert git_fetches == []
+    assert len(tip_calls) >= 2
+
+    push(service, "handbook", {"wiki/index.md": "# Handbook\n\nFreshly pushed overview.\n"})
+    third = {row["slug"]: row for row in await service.list_wikis("owner")}["handbook"]["description"]
+    assert third == "Freshly pushed overview."
+    assert git_fetches == ["handbook"]
+
+
+async def test_overview_refreshes_run_concurrently_within_bound(service, monkeypatch):
+    for slug in ("alpha", "beta", "gamma", "delta"):
+        await service.create("owner", slug, slug.title())
+    monkeypatch.setattr("wiki_hub.service.OVERVIEW_CONCURRENCY", 2)
+    barrier = threading.Barrier(2, timeout=2.0)
+    active = 0
+    peak = 0
+    guard = threading.Lock()
+
+    def parallel_describe(slug, deadline):
+        nonlocal active, peak
+        with guard:
+            active += 1
+            peak = max(peak, active)
+        try:
+            barrier.wait()
+            return f"Overview for {slug}"
+        finally:
+            with guard:
+                active -= 1
+
+    monkeypatch.setattr(service, "describe", parallel_describe)
+    listed = {row["slug"]: row for row in await service.list_wikis("owner")}
+    assert peak == 2
+    assert {slug: row["description"] for slug, row in listed.items()} == {
+        slug: f"Overview for {slug}" for slug in ("alpha", "beta", "gamma", "delta")
+    }
+
+
+def test_forgejo_branch_tip_uses_branch_endpoint_and_handles_missing_or_error(settings):
+    seen = []
+
+    def handler(request):
+        seen.append((request.method, request.url.path))
+        if request.url.path == "/api/v1/repos/storage/handbook/branches/main":
+            return httpx.Response(200, json={"name": "main", "commit": {"id": "a" * 40}})
+        if request.url.path == "/api/v1/repos/storage/empty/branches/main":
+            return httpx.Response(404, json={"message": "Branch does not exist"})
+        return httpx.Response(503, text="unavailable")
+
+    client = httpx.Client(base_url=settings.forgejo_url + "/api/v1", transport=httpx.MockTransport(handler))
+    forgejo = Forgejo(settings, client=client)
+    assert forgejo.branch_tip("storage", "handbook", "main", timeout=1.5) == "a" * 40
+    assert forgejo.branch_tip("storage", "empty", "main", timeout=1.5) is None
+    with pytest.raises(ForgejoError):
+        forgejo.branch_tip("storage", "broken", "main", timeout=1.5)
+    assert seen == [
+        ("GET", "/api/v1/repos/storage/handbook/branches/main"),
+        ("GET", "/api/v1/repos/storage/empty/branches/main"),
+        ("GET", "/api/v1/repos/storage/broken/branches/main"),
+    ]

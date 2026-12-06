@@ -2632,7 +2632,7 @@ wheels = [
 
 [[package]]
 name = "wiki-hub"
-version = "6.12.7"
+version = "6.12.8"
 source = { editable = "." }
 dependencies = [
     { name = "authlib" },

@@ -2,6 +2,19 @@
 
 All notable changes are recorded here. This project follows Semantic Versioning.
 
+## [6.12.8] - 2026-12-06
+
+### Fixed
+
+- Batch `list_wikis()` and `wiki_label()` catalog reads through a single SQLite snapshot connection and skip redundant post-loop checks when `include_descriptions=False`.
+- Add `Forgejo.branch_tip()` with bounded `(slug, sha)` overview caching and concurrent refreshes in `list_wikis()`, keeping direct Git pushes immediately visible while avoiding repeated `git fetch` calls for unchanged wikis.
+- Replace the Python `git-askpass` launcher with a POSIX `/bin/sh` origin-matching script preserving `WIKI_GIT_ALLOWED_URLS` normalization and fail-closed rejection.
+
+### Upgrade
+
+- Action required: none.
+- Rollback: compatible with 6.12.7 application state, catalog, and configuration.
+
 ## [6.12.7] - 2026-12-06
 
 ### Fixed

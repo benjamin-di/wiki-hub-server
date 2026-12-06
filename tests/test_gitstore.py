@@ -362,6 +362,51 @@ def test_git_askpass_never_sends_credentials_to_a_repository_supplied_host(setup
     assert allowed.returncode == 0 and allowed.stdout.strip() == "synthetic-secret"
 
 
+def test_git_askpass_is_posix_sh_and_enforces_origin_and_port_normalization(setup_store):
+    store, _, _ = setup_store
+    script = store.askpass.read_text(encoding="utf-8")
+    assert script.startswith("#!/bin/sh\n")
+    assert "python" not in script.lower()
+    env = {
+        **os.environ,
+        "WIKI_GIT_USERNAME": "fixture-user",
+        "WIKI_GIT_TOKEN": "synthetic-secret",
+        "WIKI_GIT_ALLOWED_URLS": json.dumps(["https://Git.Example.Test:443/prefix", "http://local.example.test:80"]),
+    }
+    for prompt, expected in (
+        ("Username for 'https://git.example.test/a/repo.git': ", "fixture-user"),
+        ("Password for 'https://user@GIT.EXAMPLE.TEST:443/a/repo.git': ", "synthetic-secret"),
+        ("Username for 'http://local.example.test/a/repo.git': ", "fixture-user"),
+        ("Password for 'http://local.example.test:80/a/repo.git': ", "synthetic-secret"),
+    ):
+        result = subprocess.run([str(store.askpass), prompt], env=env, capture_output=True, text=True)
+        assert result.returncode == 0, (prompt, result.stderr)
+        assert result.stdout == expected + "\n"
+    for bad_prompt in (
+        "Password for 'https://untrusted.example.test/repo': ",
+        "Password for 'http://git.example.test/repo': ",
+        "Password for 'https://git.example.test:444/repo': ",
+        "Password for 'https://git.example.test.untrusted.example/repo': ",
+        "Password for 'https://git.example.test@untrusted.example/repo': ",
+        "Password for 'file:///local/path': ",
+        "Enter your password",
+        "Password for 'https://git.example.test/repo'\n: ",
+    ):
+        denied = subprocess.run([str(store.askpass), bad_prompt], env=env, capture_output=True, text=True)
+        assert denied.returncode != 0, bad_prompt
+        assert "synthetic-secret" not in denied.stdout + denied.stderr
+        assert "fixture-user" not in denied.stdout + denied.stderr
+    empty_env = {**env, "WIKI_GIT_ALLOWED_URLS": json.dumps([])}
+    denied = subprocess.run(
+        [str(store.askpass), "Password for 'https://git.example.test/repo': "],
+        env=empty_env,
+        capture_output=True,
+        text=True,
+    )
+    assert denied.returncode != 0
+    assert "synthetic-secret" not in denied.stdout + denied.stderr
+
+
 def test_nested_git_repository_cannot_publish_a_gitlink_as_wiki_content(setup_store):
     store, wiki, remote = setup_store
     repo, work, base = store.worktree(wiki, "nested-repository")

@@ -15,9 +15,11 @@ import shutil
 import sqlite3
 import subprocess
 import tempfile
+import threading
 import time
 import unicodedata
 import uuid
+from collections import OrderedDict
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -106,6 +108,8 @@ MAX_DRIVE_DEVICES = 10
 SEARCH_LOCK_WAIT = 10
 OVERVIEW_BUDGET = 2.0
 DISCOVERY_BUDGET = 10.0
+OVERVIEW_CONCURRENCY = 6
+OVERVIEW_CACHE_MAX = 512
 _NAME_READ = object()
 
 
@@ -291,6 +295,9 @@ class Service(Lifecycle):
         self.drive_digest_cache = {}
         self.drive_step_errors = {}
         self.build_locks = {}
+        self._overview_cache = OrderedDict()
+        self._overview_cache_lock = threading.Lock()
+        self._overview_owners = {}
         self.drive_accounts_lock = asyncio.Lock()
         if self.drive.enabled:
             self.drive.prepare()
@@ -694,44 +701,106 @@ class Service(Lifecycle):
                 await self._drive_access_changed([slug])
             return {**self._access_result(wiki), "operation": self.state.access_operation(operation["id"])}
 
+    def _snapshot_active(self, snapshot, subject):
+        if not subject:
+            return False
+        status = snapshot["user_statuses"].get(subject)
+        if status and (status["suspended"] or status["pending"]):
+            return False
+        if subject.startswith("agent:"):
+            agent = snapshot["agent"] if subject == snapshot["viewer"] else self.state.agent(subject)
+            if agent is not None:
+                return self._snapshot_active(snapshot, agent["owner"])
+        return True
+
+    def _snapshot_allowed(self, snapshot, subject, wiki, minimum="read", *, metadata=False):
+        if not self._snapshot_active(snapshot, subject):
+            return False
+        slug = wiki["slug"]
+        if slug not in snapshot["resolved"]:
+            return False
+        wiki_grants = snapshot["grants"].get(slug, ())
+        if subject and wiki["owner"] == subject:
+            role = "admin"
+        elif subject:
+            role = next(
+                (grant["role"] for grant in wiki_grants
+                 if grant["subject"] == subject and grant["role"] != "none" and not grant["pending"]),
+                None,
+            )
+        else:
+            role = None
+        if subject and subject.startswith("agent:"):
+            agent = snapshot["agent"] if subject == snapshot["viewer"] else self.state.agent(subject)
+            if agent is None or agent["revoked"] or minimum not in ("read", "contribute"):
+                return False
+            if not self._snapshot_allowed(snapshot, agent["owner"], wiki, minimum, metadata=metadata):
+                return False
+        if role is None or ROLES[role] < ROLES[minimum]:
+            return False
+        if wiki["status"] in TRASH_STATES:
+            return False
+        if wiki["status"] in {"provisioning", "activating"}:
+            return False
+        if slug in snapshot["ownership_pending"]:
+            return False
+        if wiki["status"] not in {"ready", "initializing", *ARCHIVE_STATES}:
+            if wiki["status"] != "importing" or not metadata or subject.startswith("agent:"):
+                return False
+        if wiki["status"] in ARCHIVE_STATES and (not metadata or subject.startswith("agent:")):
+            return False
+        return True
+
     async def list_wikis(self, subject, include_archived=False, *, include_descriptions=True):
-        self.require_active(subject)
-        rows = []
-        for row in self.state.list_wikis(subject):
-            if row["status"] in TRASH_STATES:
-                continue
-            if row["status"] in ARCHIVE_STATES and (not include_archived or subject.startswith("agent:")):
-                continue
-            try:
-                self.allowed(subject, row["slug"], metadata=True)
-                rows.append(row)
-            except Denied:
-                continue
+        if not subject:
+            raise Denied("Sign in to use this operation.")
+        snapshot = self.state.list_snapshot(subject)
+        if not self._snapshot_active(snapshot, subject):
+            raise Denied("This account is suspended or its access update is pending.")
+        accessible = [
+            row for row in snapshot["wikis"]
+            if self._snapshot_allowed(snapshot, subject, row, metadata=True)
+        ]
+        rows = [
+            row for row in accessible
+            if row["status"] not in TRASH_STATES
+            and not (row["status"] in ARCHIVE_STATES and (not include_archived or subject.startswith("agent:")))
+        ]
+        labels = self._wiki_labels(subject, accessible, rows, snapshot=snapshot)
         result = [
             {**{k: v for k, v in row.items() if k in ("slug", "short_name", "name_version", "status", "created")},
-             **self.wiki_label(subject, row)}
+             **labels[row["slug"]]}
             for row in rows
         ]
-        if include_descriptions:
+        if not include_descriptions:
+            return result
+        if result:
+            self._overview_owners.update({row["slug"]: row["repo_owner"] for row in rows})
             deadline = time.monotonic() + DISCOVERY_BUDGET
-            for wiki in result:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    break
-                overview_deadline = min(deadline, time.monotonic() + OVERVIEW_BUDGET)
-                lock = self.lock(wiki["slug"])
-                try:
-                    await asyncio.wait_for(lock.acquire(), max(0, overview_deadline - time.monotonic()))
-                except TimeoutError:
-                    continue  # A busy wiki remains discoverable without its overview.
-                try:
-                    if not self._still_allowed(subject, wiki["slug"]):
-                        continue
-                    description = await self._thread(self.describe, wiki["slug"], overview_deadline)
-                finally:
-                    lock.release()
-                if description:
-                    wiki["description"] = description
+            pending = iter(result)
+
+            async def refresh_worker():
+                for wiki in pending:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    overview_deadline = min(deadline, time.monotonic() + OVERVIEW_BUDGET)
+                    lock = self.lock(wiki["slug"])
+                    try:
+                        await asyncio.wait_for(lock.acquire(), max(0, overview_deadline - time.monotonic()))
+                    except TimeoutError:
+                        continue  # A busy wiki remains discoverable without its overview.
+                    try:
+                        if not self._still_allowed(subject, wiki["slug"]):
+                            continue
+                        description = await self._thread(self.describe, wiki["slug"], overview_deadline)
+                    finally:
+                        lock.release()
+                    if description:
+                        wiki["description"] = description
+
+            workers = max(1, min(OVERVIEW_CONCURRENCY, len(result)))
+            await asyncio.gather(*(refresh_worker() for _ in range(workers)))
         visible = []
         for wiki in result:
             try:
@@ -768,17 +837,26 @@ class Service(Lifecycle):
         """One viewer-relative label, disambiguated only against accessible wikis."""
         slug = wiki if isinstance(wiki, str) else wiki["slug"]
         target = self.allowed(viewer, slug, metadata=True)
-        accessible = [row for row in self.state.list_wikis(viewer)
-                      if self._still_allowed(viewer, row["slug"], metadata=True)]
-        return self._wiki_label(viewer, target, accessible)
+        snapshot = self.state.list_snapshot(viewer)
+        accessible = [row for row in snapshot["wikis"]
+                      if self._snapshot_allowed(snapshot, viewer, row, metadata=True)]
+        return self._wiki_label(viewer, target, accessible, snapshot=snapshot)
 
-    def _wiki_label(self, viewer, target, accessible):
-        """Build normal viewer-relative labels from an explicitly authorized metadata set."""
-        slug = target["slug"]
-        agent = self.state.agent(viewer) if viewer.startswith("agent:") else None
+    def _wiki_labels(self, viewer, accessible, targets, *, snapshot=None):
+        """Build viewer-relative labels for a batch of targets from an authorized metadata set."""
+        if not targets:
+            return {}
+        if snapshot is not None:
+            agent = snapshot["agent"]
+        else:
+            agent = self.state.agent(viewer) if viewer.startswith("agent:") else None
         person = agent["owner"] if agent else viewer
-        names = {row["slug"]: self._owner_name(row["owner"], self.state.owner_profile(row["owner"]))
-                 for row in accessible}
+        if snapshot is not None:
+            names = {row["slug"]: self._owner_name(row["owner"], snapshot["owner_profiles"].get(row["owner"]))
+                     for row in accessible}
+        else:
+            names = {row["slug"]: self._owner_name(row["owner"], self.state.owner_profile(row["owner"]))
+                     for row in accessible}
         short_names = {key: name.split()[0] if name != "another person" else name for key, name in names.items()}
         # Match Explorer's display normalization before detecting collisions,
         # including titles created before rename validation was introduced.
@@ -801,21 +879,49 @@ class Service(Lifecycle):
         while duplicate := collisions():
             for key in duplicate:
                 labels[key] += f" [{key}]"
-        def current_member(subject):
-            if target["status"] not in TRASH_STATES:
-                return self._still_allowed(subject, slug, metadata=True)
-            try:
-                self.require_active(subject)
-            except Denied:
-                return False
-            return self.state.role(subject, slug) is not None
 
-        shared = sum(not grant["pending"] and grant["role"] != "none"
-                     and grant["subject"] != target["owner"] and not grant["subject"].startswith("agent:")
-                     and current_member(grant["subject"])
-                     for grant in self.state.grants(slug))
-        return {"title": target["title"], "owner": None if target["owner"] == person else {"name": names[slug]},
-                "shared_count": shared, "label": labels[slug]}
+        result = {}
+        for target in targets:
+            slug = target["slug"]
+            if snapshot is not None:
+                wiki_grants = snapshot["grants"].get(slug, ())
+
+                def current_member(subject, *, _target=target, _grants=wiki_grants):
+                    if _target["status"] not in TRASH_STATES:
+                        return self._snapshot_allowed(snapshot, subject, _target, metadata=True)
+                    if not self._snapshot_active(snapshot, subject):
+                        return False
+                    return any(
+                        grant["subject"] == subject and grant["role"] != "none" and not grant["pending"]
+                        for grant in _grants
+                    )
+            else:
+                wiki_grants = self.state.grants(slug)
+
+                def current_member(subject, *, _target=target, _slug=slug):
+                    if _target["status"] not in TRASH_STATES:
+                        return self._still_allowed(subject, _slug, metadata=True)
+                    try:
+                        self.require_active(subject)
+                    except Denied:
+                        return False
+                    return self.state.role(subject, _slug) is not None
+
+            shared = sum(not grant["pending"] and grant["role"] != "none"
+                         and grant["subject"] != target["owner"] and not grant["subject"].startswith("agent:")
+                         and current_member(grant["subject"])
+                         for grant in wiki_grants)
+            result[slug] = {
+                "title": target["title"],
+                "owner": None if target["owner"] == person else {"name": names[slug]},
+                "shared_count": shared,
+                "label": labels[slug],
+            }
+        return result
+
+    def _wiki_label(self, viewer, target, accessible, *, snapshot=None):
+        """Build normal viewer-relative labels from an explicitly authorized metadata set."""
+        return self._wiki_labels(viewer, accessible, [target], snapshot=snapshot)[target["slug"]]
 
     def _still_allowed(self, subject, slug, *, metadata=False, minimum="read"):
         try:
@@ -829,6 +935,27 @@ class Service(Lifecycle):
         repo = self.git.repo(slug)
         if not repo.exists():
             return ""
+        tip_sha = None
+        branch_tip = getattr(self.forgejo, "branch_tip", None)
+        if callable(branch_tip):
+            repo_owner = self._overview_owners.get(slug)
+            if repo_owner is None:
+                wiki = self.state.wiki(slug)
+                repo_owner = wiki["repo_owner"] if wiki else None
+            if repo_owner:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return ""
+                try:
+                    tip_sha = branch_tip(repo_owner, slug, "main", timeout=remaining)
+                except (ForgejoError, httpx.HTTPError, OSError):
+                    tip_sha = None
+                if tip_sha:
+                    with self._overview_cache_lock:
+                        cached = self._overview_cache.get(slug)
+                        if cached is not None and cached[0] == tip_sha:
+                            self._overview_cache.move_to_end(slug)
+                            return cached[1]
         try:
             # Only fetch and read the accepted remote tip: an optional overview must
             # not spend a normal sync's timeout or interrupt a working-tree checkout.
@@ -837,9 +964,16 @@ class Service(Lifecycle):
                 if remaining <= 0:
                     return ""
                 content = self.git.run(repo, *args, timeout=remaining)
-            return summary(content.decode("utf-8"))
+            description = summary(content.decode("utf-8"))
         except (ContentError, GitError, ForgejoError, OSError, UnicodeError):
             return ""
+        if tip_sha:
+            with self._overview_cache_lock:
+                self._overview_cache[slug] = (tip_sha, description)
+                self._overview_cache.move_to_end(slug)
+                while len(self._overview_cache) > OVERVIEW_CACHE_MAX:
+                    self._overview_cache.popitem(last=False)
+        return description
 
     async def effective_access(self, subject):
         self.require_active(subject)

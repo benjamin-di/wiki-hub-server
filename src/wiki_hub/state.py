@@ -18,6 +18,11 @@ def now():
     return datetime.now(UTC).isoformat()
 
 
+def _chunked(values, size=500):
+    for index in range(0, len(values), size):
+        yield values[index:index + size]
+
+
 @dataclass(frozen=True)
 class UploadGrant:
     subject: str
@@ -793,6 +798,82 @@ class State:
                 "(SELECT wiki FROM grants WHERE subject=? AND role!='none' AND pending=0) ORDER BY slug",
                 (subject, subject),
             )]
+
+    def list_snapshot(self, subject):
+        """Read catalog state needed to authorize and label a viewer's wikis in one connection."""
+        with self.connect() as db:
+            agent = None
+            if subject and subject.startswith("agent:"):
+                row = db.execute("SELECT id,owner,revoked FROM agents WHERE id=?", (subject,)).fetchone()
+                agent = dict(row) if row else None
+            candidates = [dict(row) for row in db.execute(
+                "SELECT wikis.* FROM wikis WHERE owner=? OR slug IN "
+                "(SELECT wiki FROM grants WHERE subject=? AND role!='none' AND pending=0) ORDER BY slug",
+                (subject, subject),
+            )] if subject else []
+            slugs = [row["slug"] for row in candidates]
+            resolved = set()
+            ownership_pending = set()
+            grants_by_wiki = {slug: [] for slug in slugs}
+            for chunk in _chunked(slugs):
+                placeholders = ",".join("?" * len(chunk))
+                resolved.update(
+                    row["name"] for row in db.execute(
+                        f"SELECT n.name FROM wiki_names n JOIN wiki_identities i ON i.slug=n.wiki "
+                        f"WHERE n.name IN ({placeholders}) AND i.purged_at IS NULL",
+                        chunk,
+                    )
+                )
+                ownership_pending.update(
+                    row["wiki"] for row in db.execute(
+                        f"SELECT wiki FROM ownership_operations WHERE status='pending' AND wiki IN ({placeholders})",
+                        chunk,
+                    )
+                )
+                for row in db.execute(
+                    f"SELECT wiki,subject,role,pending,updated FROM grants WHERE wiki IN ({placeholders}) "
+                    f"AND (role!='none' OR pending=1) ORDER BY subject",
+                    chunk,
+                ):
+                    grants_by_wiki[row["wiki"]].append(dict(row))
+            subjects = set()
+            if subject:
+                subjects.add(subject)
+            if agent:
+                subjects.add(agent["owner"])
+            for wiki_grants in grants_by_wiki.values():
+                for grant in wiki_grants:
+                    subjects.add(grant["subject"])
+            user_statuses = {}
+            for chunk in _chunked(sorted(subjects)):
+                placeholders = ",".join("?" * len(chunk))
+                for row in db.execute(
+                    f"SELECT subject,suspended,pending FROM user_status WHERE subject IN ({placeholders})",
+                    chunk,
+                ):
+                    user_statuses[row["subject"]] = {
+                        "suspended": bool(row["suspended"]),
+                        "pending": bool(row["pending"]),
+                    }
+            owners = sorted({row["owner"] for row in candidates})
+            owner_profiles = {}
+            for chunk in _chunked(owners):
+                placeholders = ",".join("?" * len(chunk))
+                for row in db.execute(
+                    f"SELECT subject,name FROM owner_profiles WHERE subject IN ({placeholders})",
+                    chunk,
+                ):
+                    owner_profiles[row["subject"]] = row["name"]
+        return {
+            "viewer": subject,
+            "agent": agent,
+            "wikis": candidates,
+            "resolved": resolved,
+            "ownership_pending": ownership_pending,
+            "grants": grants_by_wiki,
+            "user_statuses": user_statuses,
+            "owner_profiles": owner_profiles,
+        }
 
     def role(self, subject, slug):
         with self.connect() as db:

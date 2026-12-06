@@ -2,7 +2,8 @@
 #   irm __WIKI_SERVER__/drive/windows | iex
 # It signs in through your browser, saves this computer's own drive login in
 # Credential Manager without displaying it, and maps the drive in Explorer.
-# Nothing is installed. Windows PowerShell 5.1 and PowerShell 7 are supported.
+# No program is installed. A non-secret device record is saved locally.
+# Windows PowerShell 5.1 and PowerShell 7 are supported.
 
 $WikiDriveServer = '__WIKI_SERVER__'
 
@@ -17,8 +18,28 @@ function Assert-WikiDriveWindows {
 }
 
 function Get-WikiDriveErrorBody($ErrorRecord) {
-    if (-not $ErrorRecord.ErrorDetails -or -not $ErrorRecord.ErrorDetails.Message) { return $null }
-    try { return $ErrorRecord.ErrorDetails.Message | ConvertFrom-Json } catch { return $null }
+    $text = $null
+    if ($ErrorRecord -and $ErrorRecord.ErrorDetails -and $ErrorRecord.ErrorDetails.Message) {
+        $text = $ErrorRecord.ErrorDetails.Message
+    } elseif ($ErrorRecord -and $ErrorRecord.Exception -and $ErrorRecord.Exception.Response) {
+        $stream = $null
+        $reader = $null
+        try {
+            $stream = $ErrorRecord.Exception.Response.GetResponseStream()
+            if ($stream) {
+                if ($stream.CanSeek) { $stream.Position = 0 }
+                $reader = New-Object System.IO.StreamReader($stream)
+                $text = $reader.ReadToEnd()
+            }
+        } catch {
+            return $null
+        } finally {
+            if ($reader) { $reader.Dispose() }
+            if ($stream) { $stream.Dispose() }
+        }
+    }
+    if (-not $text) { return $null }
+    try { return $text | ConvertFrom-Json } catch { return $null }
 }
 
 function Invoke-WikiDriveApi([string]$Method, [string]$Path, [string]$Token, $Body) {
@@ -79,13 +100,18 @@ function Get-WikiDriveToken {
 # Windows operations. Output from Windows tools is never displayed.
 
 function Invoke-WikiDriveNet([string[]]$Arguments) {
+    $ErrorActionPreference = 'Continue'
     $output = & net.exe @Arguments 2>&1 | Out-String
     return @{ Output = $output; ExitCode = $LASTEXITCODE }
 }
 
 function Get-WikiDriveMappings {
+    $result = Invoke-WikiDriveNet @('use')
+    if ($result.ExitCode -ne 0) {
+        throw "Windows could not list network mappings (net use exit $($result.ExitCode))."
+    }
     $found = @{}
-    foreach ($line in ((Invoke-WikiDriveNet @('use')).Output -split "`r?`n")) {
+    foreach ($line in ($result.Output -split "`r?`n")) {
         $letter = [regex]::Match($line, '(?<![\\\w])([A-Za-z]:)(?=\s)')
         $remote = [regex]::Match($line, '(\\\\\S+)')
         if ($letter.Success -and $remote.Success) { $found[$letter.Groups[1].Value.ToUpper()] = $remote.Groups[1].Value }
@@ -119,9 +145,18 @@ function Mount-WikiDriveShare([string]$Letter, [string]$Unc) {
 function Dismount-WikiDriveShares([string[]]$Uncs) {
     $wanted = @($Uncs | Where-Object { $_ } | ForEach-Object { $_.ToLower() })
     $mappings = Get-WikiDriveMappings
+    $failure = $null
     foreach ($letter in @($mappings.Keys)) {
-        if ($wanted -contains $mappings[$letter].ToLower()) { Invoke-WikiDriveNet @('use', $letter, '/delete', '/y') | Out-Null }
+        if ($wanted -contains $mappings[$letter].ToLower()) {
+            try {
+                $result = Invoke-WikiDriveNet @('use', $letter, '/delete', '/y')
+                if ($result.ExitCode -ne 0) {
+                    throw "Windows could not remove $letter (net use exit $($result.ExitCode))."
+                }
+            } catch { if (-not $failure) { $failure = $_ } }
+        }
     }
+    if ($failure) { throw $failure }
 }
 
 function Set-WikiDriveLabel([string]$Unc, [string]$Text) {
@@ -131,13 +166,14 @@ function Set-WikiDriveLabel([string]$Unc, [string]$Text) {
 }
 
 function Initialize-WikiDriveCredentialType {
-    if ('WikiHubDriveCredential' -as [type]) { return }
+    # CLR types persist in an open PowerShell session; never reuse the old unchecked wrapper.
+    if ('WikiHubDriveCredentialV2' -as [type]) { return }
     Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 using FILETIME = System.Runtime.InteropServices.ComTypes.FILETIME;
 
-public static class WikiHubDriveCredential {
+public static class WikiHubDriveCredentialV2 {
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     struct CREDENTIAL {
         public int Flags; public int Type; public string TargetName; public string Comment; public FILETIME LastWritten;
@@ -169,38 +205,147 @@ public static class WikiHubDriveCredential {
         }
     }
 
-    public static void Delete(string target) { CredDelete(target, 2, 0); }
+    public static void Delete(string target) {
+        if (!CredDelete(target, 2, 0)) {
+            int error = Marshal.GetLastWin32Error();
+            // ERROR_NOT_FOUND means an earlier attempt already removed it.
+            if (error != 1168) { throw new System.ComponentModel.Win32Exception(error); }
+        }
+    }
 }
 '@
 }
 
 function Save-WikiDriveCredential([string]$Target, [string]$User, [string]$Password) {
     Initialize-WikiDriveCredentialType
-    try { [WikiHubDriveCredential]::Save($Target, $User, $Password) } catch {
+    try { [WikiHubDriveCredentialV2]::Save($Target, $User, $Password) } catch {
         throw "Windows Credential Manager refused the drive login ($($_.Exception.InnerException.Message))."
     }
 }
 
 function Remove-WikiDriveCredential([string]$Target) {
     Initialize-WikiDriveCredentialType
-    [WikiHubDriveCredential]::Delete($Target)
+    [WikiHubDriveCredentialV2]::Delete($Target)
 }
 
 function Open-WikiDriveFolder([string]$Letter) {
     try { Start-Process explorer.exe "$Letter\" } catch { }
 }
 
+# A computer name is a display label, never evidence of device ownership.
+# Keep only non-secret device identifiers here; passwords remain in Credential Manager.
+function Get-WikiDriveRecordPath {
+    $root = $env:WIKI_CONFIG_DIR
+    if (-not $root) {
+        $root = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'wiki-hub'
+    }
+    $hash = [Security.Cryptography.SHA256]::Create()
+    try { $key = ([BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($WikiDriveServer)))).Replace('-', '') }
+    finally { $hash.Dispose() }
+    return Join-Path (Join-Path $root 'drive-windows') ($key + '.json')
+}
+
+function Get-WikiDriveRecord {
+    $path = Get-WikiDriveRecordPath
+    if (-not [IO.File]::Exists($path)) { return $null }
+    try {
+        $record = [IO.File]::ReadAllText($path) | ConvertFrom-Json
+        if ($record.schema -ne 1 -or $record.server -cne $WikiDriveServer -or
+            $record.unc -isnot [string] -or $record.unc -notlike '\\*' -or
+            $record.target -isnot [string] -or -not $record.target -or -not $record.device -or
+            $record.cleanup_only -isnot [bool]) { throw 'Invalid device record.' }
+        foreach ($id in @($record.device) + @($record.pending_revocations)) {
+            if ($id -isnot [string] -or $id -notmatch '^[A-Za-z0-9_-]{1,128}$') { throw 'Invalid device ID.' }
+        }
+        return $record
+    } catch { throw 'The local Wiki device record cannot be read. Review this connection in Wiki Hub before replacing it.' }
+}
+
+function Set-WikiDriveRecord($Record) {
+    $path = Get-WikiDriveRecordPath
+    if ($null -eq $Record) {
+        if ([IO.File]::Exists($path)) { [IO.File]::Delete($path) }
+        return
+    }
+    [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path)) | Out-Null
+    # Serialize a fixed non-secret shape, never an API credential or token.
+    $data = @{ schema = 1; server = $WikiDriveServer; device = $Record.device;
+        unc = $Record.unc; inbox_unc = $Record.inbox_unc; target = $Record.target;
+        pending_revocations = @($Record.pending_revocations); cleanup_only = [bool]$Record.cleanup_only }
+    $temporary = $path + '.' + [Guid]::NewGuid().ToString('N') + '.tmp'
+    try {
+        [IO.File]::WriteAllText($temporary, ($data | ConvertTo-Json -Depth 4), (New-Object Text.UTF8Encoding($false)))
+        if ([IO.File]::Exists($path)) { [IO.File]::Replace($temporary, $path, [NullString]::Value) }
+        else { [IO.File]::Move($temporary, $path) }
+    } finally { if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) } }
+}
+
+function Assert-WikiDriveRecordOwner($Record, $Status) {
+    if (-not $Record) { return }
+    $known = @($Status.devices | ForEach-Object { $_.id })
+    foreach ($id in @($Record.device) + @($Record.pending_revocations)) {
+        if ($id -notin $known) { throw 'Sign in as the account that owns this recorded Wiki connection before changing it.' }
+    }
+}
+
+function Invoke-WikiDriveRevocations([string]$Token, $Ids) {
+    $pending = @()
+    $failure = $null
+    foreach ($id in @($Ids | Where-Object { $_ } | Select-Object -Unique)) {
+        try {
+            $result = Invoke-WikiDriveApi 'POST' "/api/drive/devices/$id/revoke" $Token $null
+            if ($result.revoked -ne $true) { throw 'The server did not confirm device revocation.' }
+            if ($result.pending -ne $false) { $pending += $id }
+        } catch {
+            $pending += $id
+            if (-not $failure) { $failure = $_ }
+        }
+    }
+    return @{ pending = @($pending); failure = $failure }
+}
+
+function Complete-WikiDrivePending([string]$Token, $Record) {
+    if (-not $Record -or -not @($Record.pending_revocations).Count) { return }
+    $result = Invoke-WikiDriveRevocations $Token $Record.pending_revocations
+    $Record.pending_revocations = @($result.pending)
+    try { Set-WikiDriveRecord $Record }
+    catch { if (-not $result.failure) { throw } }
+    if ($result.failure) { throw $result.failure }
+    if ($result.pending.Count) { throw 'Device revocation is pending. Run disconnect again before replacing this connection.' }
+}
+
 function Connect-WikiDrive([string]$Token, $Status, [string]$Computer) {
-    # Devices previously connected from this computer; replaced once the new login works.
-    $previous = @($Status.devices | Where-Object { -not $_.revoked -and $_.name -eq $Computer })
+    $record = Get-WikiDriveRecord
+    Assert-WikiDriveRecordOwner $record $Status
+    if ($record -and $record.cleanup_only) {
+        Disconnect-WikiDrive $Token $Status $Computer
+        $record = Get-WikiDriveRecord
+        if ($record) { throw 'Finish pending disconnect before replacing this connection.' }
+    }
+    if ($record) {
+        $revoked = @($Status.devices | Where-Object { $_.id -eq $record.device -and $_.revoked -and $_.pending })
+        if ($revoked.Count -and $record.device -notin @($record.pending_revocations)) {
+            $record.pending_revocations = @($record.pending_revocations) + @($record.device)
+            Set-WikiDriveRecord $record
+        }
+    }
+    Complete-WikiDrivePending $Token $record
+    $previous = @($Status.devices | Where-Object { $record -and $_.id -eq $record.device -and -not $_.revoked })
     $mappings = Get-WikiDriveMappings
     $letter = $null
     foreach ($key in $mappings.Keys) { if ($mappings[$key] -eq $Status.unc) { $letter = $key } }
+    if (-not $record -and @($mappings.Values | Where-Object { $_ -eq $Status.unc -or $_ -eq $Status.inbox_unc }).Count) {
+        throw 'This existing connection has no local device record. Review and revoke its exact device in Wiki Hub before replacing it.'
+    }
     if (-not $letter) { $letter = Get-WikiDriveFreeLetter 'W:' }
     $credential = Invoke-WikiDriveApi 'POST' '/api/drive/devices' $Token @{ name = $Computer }
     $saved = $false
     $inboxLetter = $null
+    $attempt = @{ device = $credential.device.id; unc = $credential.unc; inbox_unc = $Status.inbox_unc;
+        target = $credential.server; pending_revocations = @($previous | ForEach-Object { $_.id }); cleanup_only = $true }
     try {
+        # Journal before replacing any login; an interrupted setup must remain retryable.
+        Set-WikiDriveRecord $attempt
         Save-WikiDriveCredential $credential.server $credential.login $credential.password
         $saved = $true
         # Both shares may hold the previous device's SMB session.
@@ -212,25 +357,33 @@ function Connect-WikiDrive([string]$Token, $Status, [string]$Computer) {
             Mount-WikiDriveShare $inboxLetter $Status.inbox_unc
             Set-WikiDriveLabel $Status.inbox_unc 'Wiki Inbox'
         }
+        $attempt.cleanup_only = $false
+        Set-WikiDriveRecord $attempt
     } catch {
         $failure = $_
         # Each cleanup step runs even if an earlier one fails; the original error is reported.
         if ($saved) { try { Dismount-WikiDriveShares @($credential.unc, $Status.inbox_unc) } catch { } }
-        try { Invoke-WikiDriveApi 'POST' "/api/drive/devices/$($credential.device.id)/revoke" $Token $null | Out-Null } catch { }
+        $ids = @($credential.device.id)
         if ($saved) {
-            # The saved login replaced the previous device's; neither is usable now.
             try { Remove-WikiDriveCredential $credential.server } catch { }
-            foreach ($old in $previous) {
-                try { Invoke-WikiDriveApi 'POST' "/api/drive/devices/$($old.id)/revoke" $Token $null | Out-Null } catch { }
-            }
+            $ids += @($previous | ForEach-Object { $_.id })
+        }
+        $result = Invoke-WikiDriveRevocations $Token $ids
+        $cleanup = $attempt
+        $cleanup.cleanup_only = $true
+        if (-not $saved -and $record) { $cleanup = $record }
+        $cleanup.pending_revocations = @($result.pending)
+        try {
+            if (-not $saved -and -not $record -and -not $result.pending.Count) { Set-WikiDriveRecord $null }
+            else { Set-WikiDriveRecord $cleanup }
+        } catch {
+            Write-Host 'Device cleanup state could not be saved. Review this connection in Wiki Hub before reconnecting.'
         }
         throw $failure
     } finally {
         $credential.password = $null
     }
-    foreach ($old in $previous) {
-        try { Invoke-WikiDriveApi 'POST' "/api/drive/devices/$($old.id)/revoke" $Token $null | Out-Null } catch { }
-    }
+    Complete-WikiDrivePending $Token $attempt
     $editable = @($Status.wikis | Where-Object { $_.access -eq 'write' }).Count
     Write-Host ''
     Write-Host "Connected. Your wikis are in Explorer as $letter (Wiki)." -ForegroundColor Green
@@ -244,28 +397,48 @@ function Connect-WikiDrive([string]$Token, $Status, [string]$Computer) {
 }
 
 function Disconnect-WikiDrive([string]$Token, $Status, [string]$Computer) {
-    Dismount-WikiDriveShares @($Status.unc, $Status.inbox_unc)
-    Remove-WikiDriveCredential $Status.server
-    $revoked = 0
-    $pending = 0
-    foreach ($old in @($Status.devices | Where-Object { (-not $_.revoked -or $_.pending) -and $_.name -eq $Computer })) {
-        $result = Invoke-WikiDriveApi 'POST' "/api/drive/devices/$($old.id)/revoke" $Token $null
-        if ($result.pending) { $pending += 1 }
-        $revoked += 1
+    $record = Get-WikiDriveRecord
+    if (-not $record) {
+        throw 'This connection has no local device record. Review and revoke its exact device in Wiki Hub; computer names are not unique.'
     }
-    if ($pending) {
+    Assert-WikiDriveRecordOwner $record $Status
+    # The existing record already retains every ID. A failed intent rewrite must
+    # not prevent independent security cleanup using that durable information.
+    $failure = $null
+    $record.cleanup_only = $true
+    try { Set-WikiDriveRecord $record }
+    catch { $failure = $_ }
+    try { Dismount-WikiDriveShares @($record.unc, $record.inbox_unc) }
+    catch { if (-not $failure) { $failure = $_ } }
+    try { Remove-WikiDriveCredential $record.target }
+    catch { if (-not $failure) { $failure = $_ } }
+    $ids = @(@($record.device) + @($record.pending_revocations) | Select-Object -Unique)
+    $result = Invoke-WikiDriveRevocations $Token $ids
+    if (-not $failure -and $result.failure) { $failure = $result.failure }
+    $record.pending_revocations = @($result.pending)
+    try {
+        if (-not $failure -and -not $result.pending.Count) { Set-WikiDriveRecord $null }
+        else { Set-WikiDriveRecord $record }
+    } catch { if (-not $failure) { $failure = $_ } }
+    if ($failure) { throw $failure }
+    if ($result.pending.Count) {
         Write-Host 'Removed the drive locally; server revocation is pending. Run the same command again to finish.' `
             -ForegroundColor Yellow
         return
     }
-    Write-Host "Disconnected the Wiki drive from this computer ($revoked login(s) revoked)." -ForegroundColor Green
+    Write-Host "Disconnected the Wiki drive from this computer ($($ids.Count) login(s) revoked)." -ForegroundColor Green
 }
 
 function Invoke-WikiDrive([string]$Action) {
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'
+    $lock = $null
     try {
         Assert-WikiDriveWindows
+        $path = Get-WikiDriveRecordPath
+        [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path)) | Out-Null
+        try { $lock = [IO.File]::Open($path + '.lock', 'OpenOrCreate', 'ReadWrite', 'None') }
+        catch { throw 'Another Wiki Drive setup is using this computer. Close it before trying again.' }
         $token = Get-WikiDriveToken
         $status = Invoke-WikiDriveApi 'GET' '/api/drive' $token $null
         $computer = $env:COMPUTERNAME
@@ -277,7 +450,7 @@ function Invoke-WikiDrive([string]$Action) {
         if ($Action -eq 'disconnect') { $outcome = 'disconnected' }
         Write-Host "The Wiki drive was not $($outcome): $($_.Exception.Message)" -ForegroundColor Red
         Write-Host "Run the same command again, or ask the person who manages Wiki Hub."
-    }
+    } finally { if ($lock) { $lock.Dispose() } }
 }
 
 Invoke-WikiDrive '__WIKI_ACTION__'

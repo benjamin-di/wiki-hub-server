@@ -163,6 +163,72 @@ async def test_real_mcp_client_can_use_first_wiki(service):
         assert result.is_error
 
 
+async def test_remote_mcp_undo_requires_own_ingest_and_current_contribute_grant(settings, service):
+    await service.create("owner", "starter", "Starter")
+    await service.share("owner", "starter", "stranger", "contribute")
+    original = b"Synthetic source retained after undo."
+    job = await service.ingest("stranger", "starter", "source.txt", base64.b64encode(original).decode())
+    await asyncio.gather(*service.tasks)
+    revision = (await service.job("stranger", job["id"]))["revision"]
+    app = create_app(settings, service, FixtureVerifier())
+    async with app.router.lifespan_context(app), httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url=settings.public_url) as client:
+        async def undo(token):
+            response = await client.post("/mcp", headers={"Authorization": f"Bearer {token}",
+                "Accept": "application/json, text/event-stream"}, json={
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": "wiki_undo_ingest", "arguments": {"job_id": job["id"]}}})
+            assert response.status_code == 200, response.text
+            return response.json()["result"]
+
+        # Even a wiki administrator cannot undo another subject's ingest.
+        assert (await undo("owner-token"))["isError"]
+        await service.share("owner", "starter", "stranger", "read")
+        assert (await undo("stranger-token"))["isError"]
+        assert (await service.history("owner", "starter"))[0]["revision"] == revision
+        await service.share("owner", "starter", "stranger", "contribute")
+        result = await undo("stranger-token")
+        assert not result.get("isError"), result
+        accepted = result["structuredContent"]
+        assert accepted["undone"] == revision
+        undo_job = await service.job("stranger", accepted["job_id"])
+        assert undo_job["kind"] == "undo" and undo_job["status"] == "completed"
+        assert undo_job["client_id"] == "test-cli"
+        assert undo_job["revision"] == accepted["revision"]
+        history = await service.history("stranger", "starter")
+        assert [entry["revision"] for entry in history[:2]] == [accepted["revision"], revision]
+        assert (await undo("stranger-token"))["isError"]
+        assert (await service.history("owner", "starter"))[0]["revision"] == accepted["revision"]
+    preserved = await asyncio.to_thread(service.git.original, service.state.wiki("starter"),
+                                        "raw/unfiled/source.txt", revision)
+    assert preserved.read_bytes() == original
+
+
+@pytest.mark.parametrize("prefix", ["wiki_", "custom_"])
+async def test_mcp_undo_catalogue_is_bounded_and_destructive(service, monkeypatch, prefix):
+    called = []
+
+    async def undo(subject, job_id):
+        called.append((subject, job_id))
+        return {"job_id": "b" * 32, "revision": "c" * 40, "undone": "d" * 40}
+
+    monkeypatch.setattr(service, "undo_ingest", undo)
+    async with Client(create_mcp(service, subject_provider=lambda: "owner", tool_prefix=prefix)) as client:
+        tools = {tool.name: tool for tool in await client.list_tools()}
+        tool = tools[prefix + "undo_ingest"]
+        assert tool.annotations.read_only_hint is False
+        assert tool.annotations.destructive_hint is True
+        assert tool.annotations.idempotent_hint is False
+        assert tool.annotations.open_world_hint is False
+        for invalid in ("", "a" * 31, "a" * 33, "A" * 32, "../" + "a" * 29, "a" * 31 + "\n", 123, None):
+            result = await client.call_tool(prefix + "undo_ingest", {"job_id": invalid}, raise_on_error=False)
+            assert result.is_error
+        assert called == []
+        result = await client.call_tool(prefix + "undo_ingest", {"job_id": "a" * 32})
+        assert not result.is_error
+        assert called == [("owner", "a" * 32)]
+
+
 def test_http_shares_and_original_download_are_revoked(settings, service):
     with TestClient(create_app(settings, service, FixtureVerifier())) as client:
         owner = {"Authorization": "Bearer owner-token"}
@@ -208,17 +274,23 @@ async def test_http_submission_jobs_and_pinned_evidence_with_current_grants(sett
     ) as client:
         await client.post("/api/wikis", headers=owner, json={"slug": "starter", "title": "Starter"})
         submitted = {"filename": "source.txt", "content_base64": base64.b64encode(b"Opens 09:30").decode(),
-                     "submission_id": "http-request"}
+                     "submission_id": "http-request", "placement": {"mode": "exact", "folder": "raw/notes/"}}
         missing = await client.post("/api/wikis/starter/submissions", headers=owner,
                                     json={k: v for k, v in submitted.items() if k != "submission_id"})
         assert missing.status_code == 400 and not service.state.jobs("starter")
         first = (await client.post("/api/wikis/starter/submissions", headers=owner, json=submitted)).json()
         replay = (await client.post("/api/wikis/starter/ingest", headers=owner, json=submitted)).json()
         assert replay["id"] == first["id"]
+        other = {**submitted, "placement": {"mode": "exact", "folder": "raw/other"}}
+        refused = await client.post("/api/wikis/starter/submissions", headers=owner, json=other)
+        assert refused.status_code == 400 and "different input" in refused.json()["error"]
+        fresh = {**submitted, "filename": "another.txt", "submission_id": "http-legacy-route"}
+        second = (await client.post("/api/wikis/starter/ingest", headers=owner, json=fresh)).json()
         await asyncio.gather(*service.tasks)
         listing = await client.get("/api/wikis/starter/jobs", headers=owner)
         assert listing.headers["cache-control"] == "no-store"
-        assert listing.json()["jobs"][0]["id"] == first["id"]
+        assert {job["id"]: job["filed_path"] for job in listing.json()["jobs"]} == {
+            first["id"]: "raw/notes/source.txt", second["id"]: "raw/notes/another.txt"}
         result = (await client.get("/api/wikis/starter/search?q=09:30", headers=owner)).json()
         revision = result["revision"]
         await client.post("/api/wikis/starter/rollback", headers=owner,
@@ -226,7 +298,7 @@ async def test_http_submission_jobs_and_pinned_evidence_with_current_grants(sett
         page = await client.get("/api/wikis/starter/page", headers=owner,
                                 params={"path": "wiki/workshop.md", "revision": revision})
         assert page.status_code == 200 and page.json()["revision"] == revision
-        params = {"path": f"raw/{first['id']}-source.txt", "revision": revision}
+        params = {"path": "raw/notes/source.txt", "revision": revision}
         download = await client.get("/api/wikis/starter/document", headers=owner, params=params)
         assert download.content == b"Opens 09:30"
         assert download.headers["X-Wiki-Revision"] == revision
@@ -241,16 +313,37 @@ async def test_connected_mcp_supports_submission_replay_listing_and_historical_r
     await service.create("owner", "starter", "Starter")
     async with Client(create_mcp(service, subject_provider=lambda: "owner")) as client:
         params = {"wiki": "starter", "filename": "source.txt", "content_base64": base64.b64encode(b"09:30").decode(),
-                  "submission_id": "mcp-request"}
+                  "submission_id": "mcp-request", "folder": "raw/notes/"}
         first = (await client.call_tool("wiki_ingest", params)).data
         replay = (await client.call_tool("wiki_ingest", params)).data
         assert first["id"] == replay["id"]
         await asyncio.gather(*service.tasks)
+        status = (await client.call_tool("wiki_ingest_status", {"job_id": first["id"]})).data
+        assert status["filed_path"] == "raw/notes/source.txt"
+        assert status["placement"] == {"mode": "exact", "folder": "raw/notes"}
         listing = (await client.call_tool("wiki_jobs", {"wiki": "starter"})).data
         revision = listing["jobs"][0]["revision"]
         result = await client.call_tool("wiki_read", {"wiki": "starter", "path": "wiki/workshop.md",
                                                      "revision": revision})
         assert result.data["revision"] == revision and "09:30" in result.data["content"]
+
+
+async def test_mcp_ingest_status_exposes_changed_pages_on_completion(service):
+    await service.create("owner", "starter", "Starter")
+    async with Client(create_mcp(service, subject_provider=lambda: "owner")) as client:
+        params = {"wiki": "starter", "filename": "source.txt", "content_base64": base64.b64encode(b"09:30").decode(),
+                  "submission_id": "mcp-changed-pages"}
+        queued = (await client.call_tool("wiki_ingest", params)).data
+        assert "changed_pages" not in queued
+        await asyncio.gather(*service.tasks)
+        status = (await client.call_tool("wiki_ingest_status", {"job_id": queued["id"]})).data
+        assert status["status"] == "completed"
+        assert isinstance(status.get("changed_pages"), list)
+        assert "wiki/workshop.md" in status["changed_pages"]
+        assert all(p.startswith(("wiki/", "output/")) for p in status["changed_pages"])
+        listing = (await client.call_tool("wiki_jobs", {"wiki": "starter"})).data
+        listed = next(item for item in listing["jobs"] if item["id"] == queued["id"])
+        assert listed["changed_pages"] == status["changed_pages"]
 
 
 async def test_pinned_server_sdk_rejects_a_new_submission_argument_on_a_legacy_tool():
@@ -295,6 +388,10 @@ async def test_rest_and_remote_mcp_record_verified_clients_and_ignore_public_hea
         assert not result.get('isError'), result
         assert result['structuredContent']['client_id'] == 'test-cli'
         await asyncio.gather(*service.tasks)
+        undone = await client.post('/api/jobs/' + result['structuredContent']['id'] + '/undo', headers=headers)
+        assert undone.status_code == 200, undone.text
+        undo_job = await service.job('owner', undone.json()['job_id'])
+        assert undo_job['client_id'] == 'test-cli'
         service.state.set_user_status('owner', True)
         assert (await client.get('/api/me/apps', headers=headers)).status_code == 403
 
@@ -309,3 +406,45 @@ def test_wiki_creation_purpose_and_unsupported_head_do_not_cross_methods(setting
         assert created.status_code == 201
         page = client.get("/api/wikis/plans/page?path=wiki/index.md", headers=headers)
         assert "Keep meeting notes" in page.json()["content"]
+
+
+async def test_ownership_transfer_revokes_an_already_connected_mcp_and_api_session(settings, service):
+    await service.create("owner", "starter", "Starter")
+    app = create_app(settings, service, FixtureVerifier())
+    mcp = create_mcp(service, subject_provider=lambda: "owner")
+    async with Client(mcp) as connected:
+        assert not (await connected.call_tool("wiki_list", {})).is_error
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=settings.public_url,
+                                     headers={"Authorization": "Bearer owner-token"}) as client:
+            response = await client.post("/api/wikis/starter/ownership", json={
+                "owner": "stranger", "operation_id": "transfer-http-0001", "expected_owner": "owner",
+                "expected_version": 0})
+            assert response.status_code == 200 and response.json()["status"] == "completed"
+            assert (await client.get("/api/wikis/starter/page", params={"path": "wiki/index.md"})).status_code == 403
+            assert (await client.get("/api/wikis")).json() == []
+        result = await connected.call_tool("wiki_read", {"wiki": "starter", "path": "wiki/index.md"},
+                                           raise_on_error=False)
+        assert result.is_error
+
+
+async def test_http_service_undo_ingest_posts_to_undo_endpoint(tmp_path):
+    from wiki_hub import cli
+
+    store = cli.CredentialStore(tmp_path / "config")
+    store.keyring = None
+    store.set_server("https://wiki.example.test")
+    store.put(cli.oauth_key(store.server()), {"access_token": "synthetic-secret", "expires_at": 1e20})
+    job_id = "a" * 32
+    seen = []
+
+    def handle(request):
+        seen.append((request.method, request.url.path))
+        return httpx.Response(200, json={"job_id": "b" * 32, "revision": "c" * 40, "undone": "d" * 40})
+
+    client = cli.APIClient(store.server(), store, httpx.Client(transport=httpx.MockTransport(handle)))
+    http_service = cli.HTTPService(client)
+    async with Client(create_mcp(http_service, subject_provider=lambda: "cli", errors=(cli.CLIError,))) as mcp:
+        result = await mcp.call_tool("wiki_undo_ingest", {"job_id": job_id})
+    assert not result.is_error
+    assert result.data == {"job_id": "b" * 32, "revision": "c" * 40, "undone": "d" * 40}
+    assert seen == [("POST", f"/api/jobs/{job_id}/undo")]

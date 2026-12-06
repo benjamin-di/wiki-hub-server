@@ -2,7 +2,36 @@
 # Smoke the exact candidate without network access or persistent application state.
 set -euo pipefail
 image="${1:?image required}"
-docker run --rm --network none --read-only --tmpfs /data:uid=1001 \
-  --entrypoint python "$image" \
-  -c 'from wiki_hub.server import create_app; from wiki_hub import __version__; print(__version__)'
+revision="${2:?expected source revision required}"
+version="${3:?expected application version required}"
+docker run --rm -i --network none --read-only --memory 768m \
+  --tmpfs /data:uid=1001 --tmpfs /tmp:size=512m,uid=1001 \
+  --entrypoint python "$image" - "$revision" "$version" <<'PY'
+import json
+import sys
+import tempfile
+from dataclasses import asdict
+from pathlib import Path
+
+import pillow_heif
+from PIL import Image, ImageDraw, ImageFont
+
+from wiki_hub.extraction import extract_text
+from wiki_hub.server import create_app
+from wiki_hub.build_identity import IDENTITY, normalize_version
+
+assert IDENTITY.source_revision == sys.argv[1].lower(), "Application source revision differs"
+assert IDENTITY.version == normalize_version(sys.argv[2]), "Application version differs"
+assert IDENTITY.source_revision != "unknown", "Image lacks application build metadata"
+print(json.dumps(asdict(IDENTITY), sort_keys=True))
+
+with tempfile.TemporaryDirectory() as directory:
+    source = Path(directory) / "receipt.heic"
+    image = Image.new("RGB", (640, 160), "white")
+    ImageDraw.Draw(image).text((20, 45), "SYNTHETIC RECEIPT 12345", fill="black",
+                              font=ImageFont.load_default(size=36))
+    pillow_heif.from_pillow(image).save(source, quality=95)
+    assert "SYNTHETIC RECEIPT 12345" in extract_text(source), "HEIF decode/OCR failed"
+print("HEIF decode/OCR passed", pillow_heif.libheif_info()["libheif"])
+PY
 docker run --rm --network none --read-only --entrypoint git "$image" lfs version

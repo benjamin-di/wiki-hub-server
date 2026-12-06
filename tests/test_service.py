@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from wiki_hub.gitstore import ContentError, GitError
-from wiki_hub.service import Denied, Service
+from wiki_hub.service import Denied, Service, model_failure
 
 
 def encoded(text):
@@ -90,8 +90,8 @@ async def test_unknown_identity_sees_nothing_and_cannot_retrieve_jobs(service):
     ):
         with pytest.raises(Denied):
             await operation
-    with pytest.raises(Denied):
-        await service.create("stranger", "other", "Other")
+    await service.create("stranger", "other", "Other")
+    assert [row["slug"] for row in await service.list_wikis("stranger")] == ["other"]
 
 
 async def test_original_source_change_is_not_published(service):
@@ -275,7 +275,13 @@ async def test_shutdown_drains_publication_and_records_accepted_revision(service
 async def test_shutdown_during_cleanup_does_not_downgrade_completed_job(service, monkeypatch):
     await service.create("owner", "starter", "Starter")
     entered, release, cleaned = threading.Event(), threading.Event(), threading.Event()
+    draining = asyncio.Event()
     cleanup = service.git.cleanup
+    drain = service._drain
+
+    async def observed_drain(task):
+        draining.set()
+        return await drain(task)
 
     def delayed_cleanup(*args):
         entered.set()
@@ -287,16 +293,25 @@ async def test_shutdown_during_cleanup_does_not_downgrade_completed_job(service,
             cleaned.set()
 
     monkeypatch.setattr(service.git, "cleanup", delayed_cleanup)
+    monkeypatch.setattr(service, "_drain", observed_drain)
     job = await service.ingest("owner", "starter", "note.txt", encoded("Source"))
+    shutdown = None
     try:
         # Reaching cleanup includes a complete Git/LFS publication. This is a
         # synchronization barrier, not a five-second performance requirement.
         assert await asyncio.to_thread(entered.wait, 30)
-        await service.shutdown()
+        shutdown = asyncio.create_task(service.shutdown())
+        await asyncio.wait_for(draining.wait(), 30)
+        assert not shutdown.done() and not cleaned.is_set()
+        assert (await service.job("owner", job["id"]))["status"] == "completed"
+        release.set()
+        await asyncio.wait_for(shutdown, 30)
         assert (await service.job("owner", job["id"]))["status"] == "completed"
     finally:
         release.set()
         assert await asyncio.to_thread(cleaned.wait, 30)
+        if shutdown is not None:
+            await shutdown
 
 
 async def test_accepted_publish_is_completed_when_canonical_refresh_needs_retry(service, monkeypatch):
@@ -339,7 +354,7 @@ async def test_model_relay_contract_uses_job_workspace_and_checks_result(
     accepted,
 ):
     service.settings = replace(service.settings, ingest_url="http://sandbox.example.test:8100")
-    job = {"id": "a" * 32, "instructions": "Keep the date"}
+    job = {"id": "a" * 32, "kind": "ingest", "instructions": "Keep the date"}
     client_type = httpx.AsyncClient
 
     def receive(request):
@@ -353,6 +368,10 @@ async def test_model_relay_contract_uses_job_workspace_and_checks_result(
         assert body["log_stdout"] == "ingest-" + job["id"] + ".stdout.log"
         assert "reference/source.txt" in body["prompt"]
         assert "Cite the original and extracted reference" in body["prompt"]
+        assert "including wiki/index.md and its overview" in body["prompt"]
+        assert "must include a direct source citation on that page" in body["prompt"]
+        assert "Linking to a cited detail page does not cite the overview" in body["prompt"]
+        assert "`raw/source.pdf` and `reference/source.txt`" in body["prompt"]
         return httpx.Response(200, json={"outcome": outcome, "exit_code": exit_code})
 
     monkeypatch.setattr(
@@ -369,8 +388,70 @@ async def test_model_relay_contract_uses_job_workspace_and_checks_result(
     if accepted:
         await operation
     else:
-        with pytest.raises(ContentError, match="did not complete successfully"):
+        with pytest.raises(ContentError, match="nothing was published"):
             await operation
+
+
+QUOTA_RESULT = {
+    "provider": "claude", "exit_code": 1, "timed_out": False, "outcome": "rate_limited",
+    "attempts": [
+        {"provider": "claude", "outcome": "rate_limited", "exit_code": 1, "duration_s": 3.3,
+         "evidence": "claude api_error_status=429 result=\"weekly limit\" resets_at=1794337200"},
+        {"provider": "codex", "outcome": "rate_limited", "exit_code": 1, "duration_s": 5.6,
+         "evidence": "codex error='usage limit, try again at 10:49 PM. Visit https://provider.example.test'"},
+    ],
+}
+
+
+def test_model_failure_names_usage_limits_and_known_reset_times_without_provider_text():
+    message, summary = model_failure("j" * 32, QUOTA_RESULT)
+    assert message == (
+        "No model completed this job, so nothing was published: "
+        "claude is at its usage limit until 2026-11-10 19:00 UTC; "
+        "codex is at its usage limit (no reset time reported). "
+        "Resubmit after a limit resets; resubmitting sooner fails the same way."
+    )
+    assert "provider.example.test" not in message and "weekly" not in message
+    assert summary == "outcome=rate_limited attempts=claude:rate_limited:1:3.3s,codex:rate_limited:1:5.6s"
+    assert "provider.example.test" not in summary
+
+
+@pytest.mark.parametrize(
+    "outcomes,expected",
+    [
+        (("timeout", "timeout"), "claude ran out of time; codex ran out of time. Resubmit with a smaller source"),
+        (("auth_failed", "rate_limited"), "claude was refused sign-in; codex is at its usage limit (no reset time "
+                                          "reported). An operator must renew the worker's model sign-in"),
+        (("geo_blocked", "error"), "An operator must correct the worker's network route"),
+        (("error", "error"), "claude failed; codex failed. An operator can inspect the worker's run log and "
+                             "retained working copy for job " + "j" * 32),
+        (("<script>", "rate_limited"), "claude failed; codex is at its usage limit"),
+    ],
+)
+def test_model_failure_distinguishes_each_outcome(outcomes, expected):
+    attempts = [{"provider": provider, "outcome": outcome, "exit_code": 1, "evidence": "raw provider detail"}
+                for provider, outcome in zip(("claude", "codex"), outcomes, strict=True)]
+    message, _ = model_failure("j" * 32, {"outcome": outcomes[-1], "exit_code": 1, "attempts": attempts})
+    assert expected in message
+    assert "raw provider detail" not in message and "<script>" not in message
+
+
+def test_model_failure_without_attempts_or_with_untrusted_names_stays_generic():
+    message, summary = model_failure("j" * 32, {"outcome": "error", "exit_code": 1, "provider": "Evil Name!"})
+    assert message.startswith("No model completed this job, so nothing was published: a model failed.")
+    assert "Evil" not in message and summary == "outcome=error attempts=a model:error:1"
+
+
+async def test_failed_model_run_logs_the_attempt_summary(service, monkeypatch, caplog):
+    service.settings = replace(service.settings, ingest_url="http://sandbox.example.test:8100")
+    job = {"id": "b" * 32, "kind": "ingest", "instructions": ""}
+    client_type = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: client_type(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json=QUOTA_RESULT)), **kwargs))
+    with caplog.at_level("WARNING", logger="wiki_hub.service"):
+        with pytest.raises(ContentError, match="claude is at its usage limit until 2026-11-10 19:00 UTC"):
+            await service.run_model(service.settings.workspace_dir / job["id"], job, "raw/s.md", "reference/s.txt")
+    assert f"Model run for job {job['id']} failed: outcome=rate_limited attempts=claude:rate_limited" in caplog.text
 
 
 async def test_agent_overview_uses_effective_grants_and_preserves_revoked_history(service):
@@ -455,3 +536,120 @@ async def test_strict_creation_never_adopts_another_unfinished_wiki(service, mon
     await service.create("owner", "unfinished", "Original title", "Original purpose")
     content = (await service.read_page("owner", "unfinished", "wiki/index.md"))["content"]
     assert "Original title" in content and "Original purpose" in content and "Different" not in content
+
+
+async def test_ingest_completes_with_unchanged_large_accepted_artifact(service):
+    from test_gitstore import accepted_file
+
+    await service.create("owner", "starter", "Starter")
+    wiki = service.state.wiki("starter")
+    baseline = accepted_file(service.git, wiki, "output/legacy.pdf",
+                             b"x" * (service.settings.upload_limit + 1))
+    runner, calls = service.runner, []
+
+    async def counted(*args):
+        calls.append(1)
+        await runner(*args)
+
+    service.runner = counted
+    original = "Small synthetic source"
+    job = await service.ingest("owner", "starter", "notes.txt", encoded(original))
+    result = await complete(service, job)
+    assert result["status"] == "completed" and result["revision"] != baseline
+    assert calls == [1]
+    repo = service.git.repo("starter")
+    assert service.git.run(repo, "rev-parse", "HEAD:output/legacy.pdf") == service.git.run(
+        repo, "rev-parse", baseline + ":output/legacy.pdf")
+    downloaded = service.git.original(wiki, result["filed_path"])
+    assert downloaded.read_text() == original
+    assert not (service.settings.state_dir / "sources" / result["id"]).exists()
+
+
+async def test_invalid_job_cursor_and_non_utf8_read_page_raise_content_error(service, monkeypatch):
+    await service.create("owner", "starter", "Starter")
+    with pytest.raises(ContentError, match="Invalid job cursor"):
+        service.state.jobs("starter", before="nonexistent-cursor")
+    with pytest.raises(ContentError, match="Invalid job cursor"):
+        await service.jobs("owner", "starter", before="nonexistent-cursor")
+
+    read = service.git.read
+
+    def bad_utf8(repo, path, revision=None):
+        if path == "wiki/index.md":
+            return b"\xff\xfe\xfd"
+        return read(repo, path, revision)
+
+    monkeypatch.setattr(service.git, "read", bad_utf8)
+    with pytest.raises(ContentError):
+        await service.read_page("owner", "starter", "wiki/index.md")
+
+
+async def test_rename_undo_and_rollback_handle_purged_job_row_on_failure(service, monkeypatch):
+    await service.create("owner", "starter", "Starter")
+    baseline = (await service.history("owner", "starter"))[0]["revision"]
+    job = await service.ingest("owner", "starter", "note.txt", encoded("The workshop opens at 09:30."))
+    finished = await complete(service, job)
+    assert finished["status"] == "completed"
+
+    def fail_and_delete(job_id):
+        with service.state.connect() as db:
+            db.execute("DELETE FROM rename_intents WHERE job=?", (job_id,))
+            db.execute("DELETE FROM jobs WHERE id=?", (job_id,))
+        raise GitError("Synthetic publication failure after purge")
+
+    monkeypatch.setattr(service, "_rename_index", lambda _w, _s, _t, jid: fail_and_delete(jid))
+    with pytest.raises(GitError, match="Synthetic publication failure after purge"):
+        await service.rename("owner", "starter", "Renamed", "Starter", update_index=True)
+
+    monkeypatch.setattr(service.git, "undo_ingest", lambda _r, _rev, _s, _cb, jid: fail_and_delete(jid))
+    with pytest.raises(GitError, match="Synthetic publication failure after purge"):
+        await service.undo_ingest("owner", finished["id"])
+
+    monkeypatch.setattr(service.git, "rollback", lambda _r, _rev, _s, _cb, jid: fail_and_delete(jid))
+    with pytest.raises(GitError, match="Synthetic publication failure after purge"):
+        await service.rollback("owner", "starter", baseline)
+
+
+async def test_undo_ingest_allows_completed_drive_origin_when_local_copies_disabled(service):
+    await service.create("owner", "starter", "Starter")
+    job = await service.ingest("owner", "starter", "note.txt", encoded("The workshop opens at 09:30."))
+    finished = await complete(service, job)
+    assert finished["status"] == "completed"
+    with service.state.connect() as db:
+        db.execute("UPDATE jobs SET drive_origin=1 WHERE id=?", (finished["id"],))
+    await service.wiki_settings("owner", "starter", False)
+    undone = await service.undo_ingest("owner", finished["id"])
+    assert undone["undone"] == finished["revision"]
+
+
+@pytest.mark.parametrize("bad_revision", ["", "not-a-hash", "HEAD", "123456", "g" * 40, None, 1234567])
+async def test_rollback_validates_revision_and_closing_before_locking_or_recording_job(service, bad_revision):
+    await service.create("owner", "starter", "Starter")
+    baseline = (await service.history("owner", "starter"))[0]["revision"]
+    lock = service.write_lock("starter")
+    await lock.acquire()
+    try:
+        with pytest.raises(ContentError):
+            await asyncio.wait_for(service.rollback("owner", "starter", bad_revision), timeout=1.0)
+        assert service.state.jobs("starter") == []
+        service.closing = True
+        with pytest.raises(ContentError, match="stopping"):
+            await asyncio.wait_for(service.rollback("owner", "starter", baseline), timeout=1.0)
+        assert service.state.jobs("starter") == []
+    finally:
+        service.closing = False
+        lock.release()
+
+
+async def test_list_wikis_excludes_wiki_archived_during_describe(service, monkeypatch):
+    await service.create("owner", "starter", "Starter")
+    original_describe = service.describe
+
+    def archive_during_describe(slug, deadline):
+        service.state.archive_transition(slug, "archived")
+        return original_describe(slug, deadline)
+
+    monkeypatch.setattr(service, "describe", archive_during_describe)
+    assert await service.list_wikis("owner", include_archived=False, include_descriptions=True) == []
+    listed = await service.list_wikis("owner", include_archived=True, include_descriptions=False)
+    assert [w["slug"] for w in listed] == ["starter"]

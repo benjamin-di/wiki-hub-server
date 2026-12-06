@@ -69,6 +69,7 @@ jobs:
       - name: Build once, smoke both architectures and promote immutable version
         run: |
           set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
           candidate="$IMAGE:sha-$(git rev-parse --short=12 HEAD)"
           failure=$(mktemp)
           trap 'rm -f "$failure"' EXIT
@@ -78,6 +79,7 @@ jobs:
             grep -Eqi 'manifest unknown|not found' "$failure" || { cat "$failure" >&2; exit 1; }
             docker buildx build --platform linux/amd64,linux/arm64 --push -t "$candidate" \
               --build-arg VCS_REF="$GITHUB_SHA" \
+              --build-arg VERSION="$version" \
               --build-arg BUILD_DATE="$(git show -s --format=%cI HEAD)" \
               --build-arg SOURCE_URL="https://github.com/$GITHUB_REPOSITORY" .
           fi
@@ -99,9 +101,13 @@ jobs:
               --tmpfs /data:uid=1001,gid=1001 --tmpfs /workspaces:uid=1001,gid=1001 \
               --entrypoint python "$platform_image" -c '
           from pathlib import Path
+          import sys
           from starlette.testclient import TestClient
+          from wiki_hub.build_identity import IDENTITY, normalize_version
           from wiki_hub.config import Settings
           from wiki_hub.server import create_app
+          assert IDENTITY.source_revision==sys.argv[1], "Application source revision differs"
+          assert IDENTITY.version==normalize_version(sys.argv[2]), "Application version differs"
           settings=Settings(state_dir=Path("/data"),workspace_dir=Path("/workspaces"),
             public_url="https://wiki.example.com",oidc_issuer="https://id.example.com",
             oidc_audience="https://wiki.example.com/mcp",oidc_client_id="wiki-cli",owner_subject="owner",
@@ -112,7 +118,7 @@ jobs:
             assert client.get("/api/wikis").status_code==401
             metadata=client.get("/.well-known/oauth-protected-resource/mcp").json()
             assert metadata["authorization_servers"]==[settings.oidc_issuer]
-          '
+          ' "$GITHUB_SHA" "$version"
             docker run --rm --platform "linux/$architecture" --network none --read-only \
               --entrypoint wiki-runner "$platform_image" --help
             docker run --rm --platform "linux/$architecture" --network none --read-only \

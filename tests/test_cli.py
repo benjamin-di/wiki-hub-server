@@ -1,3 +1,5 @@
+import base64
+import hashlib
 import json
 import os
 import stat
@@ -107,6 +109,7 @@ def test_device_login_pending_slow_down_then_search_and_refresh(store, monkeypat
         assert stat.S_IMODE(store.path.stat().st_mode) == 0o600
 
 
+@pytest.mark.surface("cli:wiki search")
 def test_cli_search_uses_authenticated_api(store, monkeypatch, capsys):
     store.set_server("https://wiki.example")
     store.put(cli.oauth_key(store.server()), {"access_token": "secret-token", "expires_at": time.time() + 1000})
@@ -125,6 +128,7 @@ def test_cli_search_uses_authenticated_api(store, monkeypatch, capsys):
     assert "secret-token" not in output.out + output.err
 
 
+@pytest.mark.surface("cli:wiki whoami")
 @pytest.mark.parametrize("agent", [False, True])
 @pytest.mark.parametrize("access", [False, True])
 def test_cli_identity_uses_the_configured_principal_and_optional_access_report(
@@ -163,6 +167,7 @@ def test_failed_api_response_does_not_print_body_with_secrets(store):
     assert "private" not in str(exc.value)
 
 
+@pytest.mark.surface("cli:wiki docs get")
 def test_cli_download_preserves_original_bytes_without_disclosing_credentials(store, monkeypatch, capsys, tmp_path):
     store.set_server("https://wiki.example")
     store.put(cli.oauth_key(store.server()), {"access_token": "secret-token", "expires_at": time.time() + 1000})
@@ -226,6 +231,92 @@ def test_interrupted_download_removes_the_incomplete_file(store, tmp_path):
     assert not target.exists()
 
 
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_download_preserves_a_destination_created_during_transfer(store, tmp_path, interrupted):
+    target = tmp_path / "source.txt"
+    local = b"Independent local work must survive.\n"
+
+    class CompetingStream(httpx.SyncByteStream):
+        closed = False
+
+        def __iter__(self):
+            yield b"partial source"
+            # An editor atomically saves at the requested output path mid-transfer.
+            replacement = tmp_path / "local-save.txt"
+            replacement.write_bytes(local)
+            os.replace(replacement, target)
+            if interrupted:
+                raise httpx.ReadError("connection interrupted")
+            yield b" remainder"
+
+        def close(self):
+            self.closed = True
+
+    server = "https://wiki.example"
+    store.put(cli.oauth_key(server), {"access_token": "access", "expires_at": time.time() + 1000})
+    stream = CompetingStream()
+    client = cli.APIClient(server, store, httpx.Client(transport=httpx.MockTransport(
+        lambda _: httpx.Response(200, stream=stream)
+    )))
+    error = httpx.ReadError if interrupted else cli.CLIError
+    with pytest.raises(error):
+        client.download("pilot", "raw/source.txt", target)
+    assert target.read_bytes() == local
+    assert stream.closed
+    assert set(tmp_path.iterdir()) == {target, store.directory}
+
+
+def test_download_publishes_only_the_complete_private_file(store, tmp_path):
+    target = tmp_path / "source.txt"
+
+    class InspectedStream(httpx.SyncByteStream):
+        def __iter__(self):
+            yield b"first part\n"
+            assert not target.exists(), "The final output must not expose an incomplete download."
+            yield b"second part\n"
+
+    server = "https://wiki.example"
+    store.put(cli.oauth_key(server), {"access_token": "access", "expires_at": time.time() + 1000})
+    client = cli.APIClient(server, store, httpx.Client(transport=httpx.MockTransport(
+        lambda _: httpx.Response(200, stream=InspectedStream())
+    )))
+    client.download("pilot", "raw/source.txt", target)
+    assert target.read_bytes() == b"first part\nsecond part\n"
+    assert set(tmp_path.iterdir()) == {target, store.directory}
+    if os.name != "nt":
+        assert stat.S_IMODE(target.stat().st_mode) == 0o600
+
+
+@pytest.mark.parametrize("operation", ["fsync", "install"])
+def test_download_storage_failure_cleans_staging_and_closes_response(store, tmp_path, monkeypatch, operation):
+    class SourceStream(httpx.SyncByteStream):
+        closed = False
+
+        def __iter__(self):
+            yield b"complete original\n"
+
+        def close(self):
+            self.closed = True
+
+    def failed(*args, **kwargs):
+        raise OSError("Synthetic download storage failure")
+
+    function = "fsync" if operation == "fsync" else "rename" if cli.WINDOWS else "link"
+    monkeypatch.setattr(cli.os, function, failed)
+    server = "https://wiki.example"
+    store.put(cli.oauth_key(server), {"access_token": "access", "expires_at": time.time() + 1000})
+    stream = SourceStream()
+    client = cli.APIClient(server, store, httpx.Client(transport=httpx.MockTransport(
+        lambda _: httpx.Response(200, stream=stream)
+    )))
+    target = tmp_path / "source.txt"
+    with pytest.raises(OSError, match="download storage failure"):
+        client.download("pilot", "raw/source.txt", target)
+    assert not target.exists()
+    assert stream.closed
+    assert set(tmp_path.iterdir()) == {store.directory}
+
+
 @pytest.mark.parametrize("body,detail", [(b'{"error":"No access to this wiki."}', "No access"),
                                          (b"x" * 10000, "HTTP 403")], ids=["denied", "large-error-page"])
 def test_refused_streaming_download_reports_error_and_closes_response(store, tmp_path, body, detail):
@@ -249,6 +340,7 @@ def test_refused_streaming_download_reports_error_and_closes_response(store, tmp
     assert stream.closed and not target.exists()
 
 
+@pytest.mark.surface("cli:wiki drive disconnect", "cli:wiki drive revoke")
 @pytest.mark.parametrize("pending", [True, False])
 @pytest.mark.parametrize("command", [["drive", "disconnect"], ["drive", "revoke", "drive-test"]])
 def test_cli_drive_revocation_exit_requires_server_confirmation(store, monkeypatch, command, pending):
@@ -305,6 +397,7 @@ def copies(tmp_path, store, monkeypatch):
     return remote, writer, local
 
 
+@pytest.mark.surface("cli:wiki sync")
 def test_sync_commits_local_edits_and_merges_remote_edits(copies, store, capsys):
     remote, writer, local = copies
     (writer / "remote.md").write_text("Remote page\n")
@@ -337,6 +430,58 @@ def test_read_only_sync_fetches_without_committing_or_publishing_local_edits(cop
     assert (local / "remote.md").read_text() == "Updated source-backed page\n"
     assert "private-note.md" in git(local, "status", "--porcelain")
     assert "Read-only local copy updated" in capsys.readouterr().out
+
+
+def test_agent_sync_forces_readonly_even_with_saved_write_token_and_server_write_role(copies, store, monkeypatch):
+    remote, writer, local = copies
+    store.set_agent("agent:fixture")
+    before = store.get(cli.repo_key(local))
+    store.put(cli.repo_key(local), {**before, "write": True, "requested_write": True})
+    (writer / "remote.md").write_text("Accepted update\n")
+    git(writer, "add", "remote.md")
+    git(writer, "commit", "-m", "Remote update")
+    git(writer, "push")
+    (local / "private-note.md").write_text("Preserve without publishing\n")
+    calls = []
+
+    def request(self, method, path, **kwargs):
+        assert self.agent_id == "agent:fixture"
+        calls.append((method, path))
+        if method == "GET":
+            return {"role": "admin", "local_copies": True}
+        assert kwargs["json"] == {"write": False}
+        return {**before, "write": False}
+
+    monkeypatch.setattr(cli.APIClient, "request", request)
+    monkeypatch.setattr(cli, "CredentialStore", lambda: store)
+    assert cli.main(["sync", str(local)]) == 0
+    assert len(calls) == 2
+    assert (local / "remote.md").read_text() == "Accepted update\n"
+    assert git(local, "rev-parse", "HEAD") == git(remote, "rev-parse", "main")
+    assert git(local, "status", "--porcelain") == "?? private-note.md"
+    saved = store.get(cli.repo_key(local))
+    assert saved["write"] is False and saved["requested_write"] is False
+
+
+def test_revoked_agent_sync_stops_before_fetch_and_preserves_local_files(copies, store, monkeypatch):
+    remote, writer, local = copies
+    store.set_agent("agent:fixture")
+    previous = git(local, "rev-parse", "HEAD")
+    (writer / "remote.md").write_text("Update after revocation\n")
+    git(writer, "add", "remote.md")
+    git(writer, "commit", "-m", "Remote update")
+    git(writer, "push")
+    (local / "private-note.md").write_text("Retained local work\n")
+
+    def denied(*args, **kwargs):
+        raise cli.CLIError("This agent is revoked")
+
+    monkeypatch.setattr(cli.APIClient, "request", denied)
+    with pytest.raises(cli.CLIError, match="revoked"):
+        cli.sync(local, store)
+    assert git(local, "rev-parse", "HEAD") == previous
+    assert not (local / "remote.md").exists()
+    assert (local / "private-note.md").read_text() == "Retained local work\n"
 
 
 def test_sync_stops_on_conflict_without_pushing(copies, store):
@@ -372,19 +517,320 @@ def test_sync_keeps_excluded_application_work_local(copies, store):
     assert git(local, "diff", "--cached", "--name-only") == "held.py"
 
 
-def test_sync_installs_local_lfs_filters_and_transfers_original_bytes(copies, store):
-    import hashlib
+API_REQUEST = cli.APIClient.request
 
+
+@pytest.fixture
+def sync_intake(copies, store, monkeypatch):
     remote, _, local = copies
-    original = b"Original binary evidence\x00\xff\x80\n"
-    (local / ".gitattributes").write_text("raw/** filter=lfs diff=lfs merge=lfs -text\n")
+    posts, jobs = [], {}
+    flags = {"lose_reply": False, "role": "write"}
+    server = "https://wiki.example"
+    token = "synthetic-person-token"
+    store.set_server(server)
+    store.put(cli.oauth_key(server), {"access_token": token, "expires_at": 4102444800})
+
+    def request(request):
+        path = request.url.path
+        if path == "/api/config":
+            return httpx.Response(200, json={"upload_limit": 128})
+        assert request.headers["Authorization"] == f"Bearer {token}"
+        if path == "/api/me/access":
+            return httpx.Response(200, json={"subject": "fixture-person", "credential_type": "oauth"})
+        if path.endswith("/copy-access"):
+            return httpx.Response(200, json={"role": flags["role"], "local_copies": True})
+        if path.endswith("/clone"):
+            return httpx.Response(200, json={**store.get(cli.repo_key(local)), "write": False})
+        if request.method == "GET":
+            return httpx.Response(200, json={"job": jobs.get(path.rsplit("/", 1)[-1])})
+        assert path == "/api/wikis/pilot/submissions"
+        data = json.loads(request.content)
+        posts.append(data)
+        identifier = data["submission_id"]
+        job = jobs.setdefault(identifier, {"id": f"{len(jobs) + 1:032x}", "status": "queued"})
+        if flags["lose_reply"]:
+            raise httpx.ReadError("Lost synthetic reply")
+        return httpx.Response(202, json=job)
+
+    http = httpx.Client(transport=httpx.MockTransport(request))
+    api_client = cli.APIClient
+    monkeypatch.setattr(cli.APIClient, "request", API_REQUEST)
+    monkeypatch.setattr(cli, "APIClient", lambda server, store: api_client(server, store, http))
+    monkeypatch.setattr(cli, "CredentialStore", lambda: store)
+    yield posts, jobs, flags
+    http.close()
+
+
+def publish_fixture(writer, files):
+    for path, data in files.items():
+        target = writer / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+    git(writer, "add", "--all")
+    git(writer, "commit", "-m", "Publish synthetic fixture")
+    git(writer, "push")
+    return git(writer, "rev-parse", "HEAD")
+
+
+@pytest.mark.parametrize("staged", [False, True])
+def test_sync_submits_new_raw_bytes_without_a_git_commit(copies, sync_intake, capsys, monkeypatch, staged):
+    remote, _, local = copies
+    posts, jobs, _ = sync_intake
+    baseline = git(remote, "rev-parse", "main")
+    path = "raw/new data.txt"
     (local / "raw").mkdir()
-    (local / "raw/source.bin").write_bytes(original)
-    cli.sync(local, store)
+    (local / path).write_bytes(b"Source to file\n")
+    if staged:
+        monkeypatch.setattr(cli, "WINDOWS", True)
+        git(local, "add", path)
+    assert cli.main(["sync", str(local), "--quiet", "0", "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert len(posts) == len(jobs) == 1
+    assert posts[0]["placement"] == {"mode": "auto"}
+    assert base64.b64decode(posts[0]["content_base64"]) == b"Source to file\n"
+    identifier = posts[0]["submission_id"]
+    assert report["submissions"] == [{"wiki": "pilot", "path": path, "submission_id": identifier,
+                                       "job": jobs[identifier]["id"], "state": "queued"}]
+    assert git(remote, "rev-parse", "main") == git(local, "rev-parse", "HEAD") == baseline
+    assert git(local, "diff", "--cached", "--name-only") == ""
+    assert (local / path).read_bytes() == b"Source to file\n"
+
+
+def test_completed_sync_removes_empty_bundle_folders(copies, sync_intake):
+    _, writer, local = copies
+    _, jobs, _ = sync_intake
+    original = b"Source fixture\n"
+    drop = local / "raw/drop/nested"
+    drop.mkdir(parents=True)
+    (drop / "notes.txt").write_bytes(original)
+    assert cli.main(["sync", str(local), "--quiet", "0"]) == 0
+    job = next(iter(jobs.values()))
+    filed = "raw/filed/drop/notes.txt"
+    manifest = {"schema": "wiki-reference-sources/v1", "job": job["id"], "sources": [
+        {"path": filed, "sha256": hashlib.sha256(original).hexdigest(), "reference": f"reference/{job['id']}.txt"},
+    ]}
+    revision = publish_fixture(writer, {filed: original, f"reference/{job['id']}.json": json.dumps(manifest).encode()})
+    job.update(status="completed", revision=revision, filed_path="raw/filed/drop")
+    assert cli.main(["sync", str(local), "--quiet", "0"]) == 0
+    assert (local / filed).read_bytes() == original
+    assert not drop.parent.exists()
+
+
+def test_contribute_sync_unstages_a_drop_and_clears_it_after_acceptance(copies, sync_intake, capsys):
+    _, writer, local = copies
+    posts, jobs, flags = sync_intake
+    flags["role"] = "contribute"
+    source = local / "raw/source.txt"
+    source.parent.mkdir()
+    original = b"Staged source"
+    source.write_bytes(original)
+    git(local, "add", "raw/source.txt")
+    args = ["sync", str(local), "--quiet", "0", "--json"]
+    assert cli.main(args) == 0
+    assert json.loads(capsys.readouterr().out)["submissions"][0]["state"] == "queued"
+
+    job = next(iter(jobs.values()))
+    filed = "raw/filed/source.txt"
+    manifest = {"schema": "wiki-reference-sources/v1", "job": job["id"], "sources": [
+        {"path": filed, "sha256": hashlib.sha256(original).hexdigest(), "reference": f"reference/{job['id']}.txt"},
+    ]}
+    revision = publish_fixture(writer, {filed: original, f"reference/{job['id']}.json": json.dumps(manifest).encode()})
+    job.update(status="completed", revision=revision)
+    assert cli.main(args) == 0
+    assert json.loads(capsys.readouterr().out)["submissions"][0]["state"] == "completed"
+    assert cli.main(args) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["submissions"] == report["warnings"] == []
+    assert git(local, "status", "--porcelain") == ""
+    assert not source.exists()
+    assert (local / filed).read_bytes() == original
+    assert len(posts) == 1
+
+
+def test_contribute_sync_keeps_differing_staged_and_working_bytes(copies, sync_intake, capsys):
+    _, _, local = copies
+    posts, _, flags = sync_intake
+    flags["role"] = "contribute"
+    source = local / "raw/source.txt"
+    source.parent.mkdir()
+    source.write_bytes(b"Staged source")
+    git(local, "add", "raw/source.txt")
+    source.write_bytes(b"Working source")
+    assert cli.main(["sync", str(local), "--quiet", "0", "--json"]) == 1
+    assert "Staged raw/ additions differ" in json.loads(capsys.readouterr().out)["error"]
+    assert git(local, "show", ":raw/source.txt") == "Staged source"
+    assert source.read_bytes() == b"Working source"
+    assert not posts
+
+
+def test_sync_recovers_a_lost_reply_and_keeps_original_placement(copies, sync_intake, capsys):
+    _, writer, local = copies
+    posts, jobs, flags = sync_intake
+    flags["lose_reply"] = True
+    (local / "raw/new").mkdir(parents=True)
+    (local / "raw/new/notes.txt").write_bytes(b"Lost reply fixture\n")
+    assert cli.main(["sync", str(local), "--quiet", "0", "--json"]) == 1
+    first = json.loads(capsys.readouterr().out)["submissions"][0]
+    assert first["job"] is None
+    ledger = json.loads((local / ".git/wiki-submissions.json").read_text(encoding="utf-8"))
+    assert first["submission_id"] in ledger
+    publish_fixture(writer, {"raw/new/another.txt": b"Newly accepted folder\n"})
+    flags["lose_reply"] = False
+    assert cli.main(["sync", str(local), "--quiet", "0", "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)["submissions"]
+    assert report == [{**first, "job": jobs[first["submission_id"]]["id"], "state": "queued"}]
+    assert len(posts) == 1
+
+
+def test_sync_groups_new_folders_and_uses_accepted_folders_exactly(copies, sync_intake, capsys):
+    remote, writer, local = copies
+    posts, _, _ = sync_intake
+    baseline = publish_fixture(writer, {"raw/known/accepted.txt": b"Old source\n", ".gitignore": b"*.scratch\n"})
+    assert cli.main(["sync", str(local), "--quiet", "0"]) == 0
+    capsys.readouterr()
+    for path, data in {"known/new.txt": b"Exact", "known/visit/scan.txt": b"Visit",
+                       "20261119/scan.txt": b"Date folder", "drop/a.txt": b"First", "drop/nested/b.txt": b"Second",
+                       "drop/Thumbs.db": b"noise", "drop/nested/skip.scratch": b"noise",
+                       "~$temporary.txt": b"noise", "drop/.hidden/file.txt": b"noise"}.items():
+        target = local / "raw" / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+    git(local, "add", "-f", "raw/drop/nested/skip.scratch")
+    assert cli.main(["sync", "--all", "--root", str(local.parent), "--quiet", "0", "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)["copies"][0]["submissions"]
+    assert [row["path"] for row in report] == ["raw/20261119", "raw/drop", "raw/known/new.txt", "raw/known/visit"]
+    dated, bundle, single, visit = posts
+    assert dated["bundle_name"] == "20261119"
+    assert dated["placement"] == {"mode": "auto"}
+    assert visit["bundle_name"] == "visit"
+    assert visit["placement"] == {"mode": "exact", "folder": "raw/known"}
+    assert bundle["placement"] == {"mode": "auto"}
+    assert bundle["bundle_name"] == "drop"
+    assert bundle["filename"] == "a.txt"
+    assert bundle["attachments"] == [{"filename": "b.txt", "content_base64": "U2Vjb25k"}]
+    assert single["placement"] == {"mode": "exact", "folder": "raw/known"}
+    assert git(remote, "rev-parse", "main") == baseline
+
+
+@pytest.mark.parametrize("case", ["contribute", "read", "too many", "too large"])
+def test_sync_applies_human_permission_and_bundle_limits(copies, sync_intake, capsys, case):
+    remote, _, local = copies
+    posts, _, flags = sync_intake
+    baseline = git(remote, "rev-parse", "main")
+    if case in {"read", "contribute"}:
+        flags["role"] = case
+    (local / "raw/drop").mkdir(parents=True)
+    for number in range(21 if case == "too many" else 2):
+        (local / f"raw/drop/file-{number}.txt").write_bytes(b"a" * (65 if case == "too large" else 1))
+    (local / "notes.md").write_bytes(b"Keep this edit local\n")
+    assert cli.main(["sync", str(local), "--quiet", "0", "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert len(posts) == int(case == "contribute")
+    assert report["status"] == ("synced" if case.startswith("too") else "read-only")
+    if case != "contribute":
+        assert len(report["skipped"]) == (21 if case == "too many" else 2)
+        assert all(row["reason"] for row in report["skipped"])
+    assert git(local, "rev-parse", "HEAD") == git(remote, "rev-parse", "main")
+    if not case.startswith("too"):
+        assert git(remote, "rev-parse", "main") == baseline
+    assert "raw/drop/" not in git(remote, "ls-tree", "-r", "--name-only", "main")
+
+
+@pytest.mark.parametrize("case", ["modified", "deleted", "renamed", "committed", "reference", "new reference"])
+def test_sync_refuses_protected_changes_before_any_commit(copies, store, case):
+    remote, writer, local = copies
+    baseline = publish_fixture(writer, {"raw/source.txt": b"Original\n", "reference/read.txt": b"Reference\n"})
+    cli.sync(local, store, quiet=True)
+    path = "raw/source.txt"
+    if case == "renamed":
+        git(local, "mv", path, "raw/renamed.txt")
+    elif case == "deleted":
+        (local / path).unlink()
+    else:
+        if case == "reference":
+            path = "reference/read.txt"
+        if case == "new reference":
+            path = "reference/new.txt"
+        (local / path).write_bytes(b"Not accepted\n")
+        if case in {"committed", "new reference"}:
+            git(local, "add", path)
+        if case == "committed":
+            git(local, "commit", "-m", "Unpublished protected edit")
+    (local / "page.md").write_bytes(b"Unrelated edit\n")
+    git(local, "add", "page.md")
+    before = git(local, "rev-parse", "HEAD")
+    with pytest.raises(cli.CLIError, match=f"{path}.*wiki refile"):
+        cli.sync(local, store)
+    assert git(local, "rev-parse", "HEAD") == before
+    assert git(remote, "rev-parse", "main") == baseline
+    assert "page.md" in git(local, "diff", "--cached", "--name-only")
+
+
+@pytest.mark.parametrize("changed", [False, True])
+@pytest.mark.parametrize("same_path", [False, True])
+def test_sync_cleans_only_verified_accepted_bytes(copies, sync_intake, capsys, changed, same_path):
+    remote, writer, local = copies
+    original = b"Original binary evidence\x00\xff\x80\n"
+    publish_fixture(writer, {".gitattributes": b"raw/** filter=lfs diff=lfs merge=lfs -text\n"})
+    original_path = "raw/source.bin"
+    filed = original_path if same_path else "raw/filed/source.bin"
+    (local / "raw").mkdir()
+    (local / original_path).write_bytes(original)
+    assert cli.main(["sync", str(local), "--quiet", "0"]) == 0
+    posts, jobs, _ = sync_intake
+    job = next(iter(jobs.values()))
+    assert job["id"] in capsys.readouterr().out
+    if changed:
+        (local / original_path).write_bytes(b"Preserve edited drop\n")
     oid = hashlib.sha256(original).hexdigest()
-    assert f"oid sha256:{oid}" in git(remote, "show", "main:raw/source.bin")
+    manifest = {"schema": "wiki-reference-sources/v1", "job": job["id"], "sources": [
+        {"path": filed, "sha256": oid, "reference": f"reference/{job['id']}.txt"},
+    ]}
+    revision = publish_fixture(writer, {filed: original, f"reference/{job['id']}.json": json.dumps(manifest).encode()})
+    job.update(status="completed", revision=revision, filed_path=filed)
+    assert cli.main(["sync", str(local), "--quiet", "0"]) == int(changed and same_path)
+    output = capsys.readouterr()
+    if changed:
+        assert (local / original_path).read_bytes() == b"Preserve edited drop\n"
+        assert "differs from the accepted original" in output.err
+        if not same_path:
+            assert cli.main(["sync", str(local), "--quiet", "0", "--json"]) == 0
+            report = json.loads(capsys.readouterr().out)
+            assert report["submissions"][0]["state"] == "completed"
+            assert len(report["warnings"]) == 1
+            warning = report["warnings"][0]
+            assert warning["path"] == original_path
+            assert "differs from the accepted original" in warning["reason"]
+    elif not same_path:
+        assert not (local / original_path).exists()
+    if not (changed and same_path):
+        assert (local / filed).is_file()
+        assert git(local, "rev-parse", "HEAD") == revision
+        assert f"oid sha256:{oid}" in git(local, "show", f"HEAD:{filed}")
     assert (remote / "lfs/objects" / oid[:2] / oid[2:4] / oid).read_bytes() == original
-    assert (local / "raw/source.bin").read_bytes() == original
+    assert len(posts) == 1
+
+
+@pytest.mark.surface("cli:wiki status")
+@pytest.mark.parametrize("state,expected", [("completed", 0), ("succeeded", 0), ("failed", 1),
+                                           ("cancelled", 1), ("interrupted", 1), ("uncertain", 3), ("running", 2)])
+def test_status_wait_returns_last_job_and_exit_code(store, monkeypatch, capsys, state, expected):
+    store.set_server("https://wiki.example")
+    now = [0.0]
+    monkeypatch.setattr(cli, "CredentialStore", lambda: store)
+    monkeypatch.setattr(cli.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(cli.time, "sleep", lambda delay: now.__setitem__(0, now[0] + delay))
+    replies = iter(["queued", state, state])
+
+    def request(self, method, path, **kwargs):
+        assert (method, path) == ("GET", "/api/jobs/synthetic-job")
+        return {"id": "synthetic-job", "status": next(replies)}
+
+    monkeypatch.setattr(cli.APIClient, "request", request)
+    assert cli.main(["status", "synthetic-job", "--wait", "--timeout", "2", "--json"]) == expected
+    output = capsys.readouterr()
+    assert json.loads(output.out) == {"id": "synthetic-job", "status": state}
+    assert ("Timed out" in output.err) == (expected == 2)
 
 
 def test_sync_uses_current_role_without_upgrading_a_read_only_copy(copies, store, monkeypatch):
@@ -515,6 +961,31 @@ def test_batch_sync_reports_each_failure_and_still_updates_other_copies(copies, 
     assert "secret-repo-token" not in output.out + output.err
 
 
+@pytest.mark.parametrize("failure", [cli.CLIError("Synthetic Git probe timed out"),
+                                   OSError("Synthetic Git probe could not start")], ids=["timeout", "filesystem"])
+def test_batch_sync_isolates_marker_probe_errors(copies, store, monkeypatch, capsys, failure):
+    remote, _, local = copies
+    broken = local.parent / "a-broken-copy"
+    git(local.parent, "clone", str(remote), str(broken))
+    (local / "local.md").write_text("This independent copy must still sync.\n")
+    git_run = cli.git_run
+
+    def probe(arguments, directory, *args, **kwargs):
+        if directory == broken and "--get-regexp" in arguments:
+            raise failure
+        return git_run(arguments, directory, *args, **kwargs)
+
+    monkeypatch.setattr(cli, "git_run", probe)
+    monkeypatch.setattr(cli, "CredentialStore", lambda: store)
+    assert cli.main(["sync", "--all", "--root", str(local.parent), "--json"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["ok"] is False
+    assert [(Path(row["directory"]).name, row["status"]) for row in report["copies"]] == [
+        (broken.name, "failed"), (local.name, "synced")]
+    assert report["copies"][0]["error"] == str(failure)
+    assert git(remote, "show", "main:local.md") == "This independent copy must still sync."
+
+
 def test_batch_sync_ignores_unmanaged_repos_and_does_not_need_a_default_server(copies, store, monkeypatch, capsys):
     remote, _, local = copies
     unmanaged = local.parent / "ordinary-repository"
@@ -528,10 +999,14 @@ def test_batch_sync_ignores_unmanaged_repos_and_does_not_need_a_default_server(c
     assert "do-not-commit.md" in git(unmanaged, "status", "--porcelain")
 
 
+@pytest.mark.parametrize("agent", [False, True])
 @pytest.mark.parametrize("role,read_only", [("read", True), ("contribute", True), ("write", False), ("admin", False)])
 def test_discovery_clones_once_with_current_role_and_reuses_a_renamed_copy(copies, store, tmp_path, monkeypatch, capsys,
-                                                                         role, read_only):
+                                                                         role, read_only, agent):
     remote, _, _ = copies
+    if agent:
+        store.set_agent("agent:fixture")
+        read_only = True
     root = tmp_path / "discovered"
     root.mkdir()
     requests = []
@@ -544,7 +1019,7 @@ def test_discovery_clones_once_with_current_role_and_reuses_a_renamed_copy(copie
         if path.endswith("/copy-access"):
             return {"wiki": "pilot", "role": role, "local_copies": True}
         assert path.endswith("/clone") and kwargs["json"] == {"write": not read_only}
-        return {"url": url, "username": "reader", "token": "secret-discovery", "write": not read_only}
+        return {"url": url, "wiki": "pilot", "username": "reader", "token": "secret-discovery", "write": not read_only}
 
     run = cli.git_run
 
@@ -592,7 +1067,7 @@ def test_discovery_preserves_existing_folders_and_continues_after_a_denial(tmp_p
     monkeypatch.setattr(cli, "clone", lambda _client, slug, directory, **kwargs: created.append((slug, kwargs)))
     result = cli.discover_copies(root, cli.APIClient("https://wiki.example", store))
     assert [r["status"] for r in result] == ["failed", "failed", "skipped", "cloned"]
-    assert created == [("valid", {"read_only": True, "quiet": True})]
+    assert created == [("valid", {"read_only": True, "requested_write": True, "quiet": True})]
     assert note.read_text() == "Keep my local work\n"
     assert list((root / "occupied").iterdir()) == [note]
 
@@ -724,7 +1199,7 @@ def test_cli_workload_binding_uses_a_distinct_endpoint_and_writes_no_agent_key(t
     assert not (store.directory / "agents").exists()
 
 
-def test_submission_id_is_retained_before_a_lost_reply_and_reuses_input(store, capsys):
+def test_submission_id_is_retained_before_a_lost_reply_and_reuses_input(store, capsys, monkeypatch):
     requests = []
     store.put(cli.oauth_key("https://wiki.example.test"),
               {"access_token": "synthetic-access", "expires_at": time.time()+300})
@@ -744,12 +1219,74 @@ def test_submission_id_is_retained_before_a_lost_reply_and_reuses_input(store, c
     client = cli.APIClient("https://wiki.example.test", store, httpx.Client(transport=httpx.MockTransport(handle)))
     with pytest.raises(httpx.ReadTimeout):
         client.submit("starter", "source.txt", "c291cmNl", submission_id="retained-id")
-    result = client.submit("starter", "source.txt", "c291cmNl", submission_id="retained-id")
+    def no_more_space(*args, **kwargs):
+        raise OSError("Synthetic full disk after the lost reply")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(cli.tempfile, "mkstemp", no_more_space)
+        result = client.submit("starter", "source.txt", "c291cmNl", submission_id="retained-id")
     assert result["id"] == "same-job" and requests[0] == requests[1]
     with pytest.raises(cli.CLIError, match="different saved input"):
         client.submit("starter", "source.txt", "ZGlmZmVyZW50", submission_id="retained-id")
     assert len(requests) == 2
     assert "retained-id" in capsys.readouterr().err
+
+
+def test_failed_submission_record_write_can_retry_without_sending(store, monkeypatch):
+    calls = []
+    store.put(cli.oauth_key("https://wiki.example.test"),
+              {"access_token": "synthetic-access", "expires_at": time.time() + 300})
+    def handle(request):
+        calls.append(request)
+        return httpx.Response(200, json={"id": "job"})
+
+    client = cli.APIClient("https://wiki.example.test", store, httpx.Client(transport=httpx.MockTransport(handle)))
+    dump = cli.json.dump
+
+    def interrupted(value, stream, *args, **kwargs):
+        if isinstance(value, dict) and value.get("submission_id") == "retained-id":
+            stream.write('{"server":')
+            raise OSError("Synthetic full disk")
+        return dump(value, stream, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(cli.json, "dump", interrupted)
+        with pytest.raises(OSError, match="full disk"):
+            client.submit("pilot", "source.txt", "c291cmNl", submission_id="retained-id")
+    assert not calls
+    assert list((store.directory / "submissions").iterdir()) == []
+    assert client.submit("pilot", "source.txt", "c291cmNl", submission_id="retained-id") == {"id": "job"}
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("operation", ["fsync", "publish"])
+def test_submission_storage_failure_leaves_no_final_record(store, monkeypatch, operation):
+    path = store.directory / "submissions/record.json"
+    path.parent.mkdir(parents=True)
+
+    def failed(*args, **kwargs):
+        raise OSError("Synthetic submission storage failure")
+
+    monkeypatch.setattr(cli.os, "fsync" if operation == "fsync" else ("rename" if cli.WINDOWS else "link"), failed)
+    with pytest.raises(OSError, match="submission storage failure"):
+        cli.APIClient._save_submission(path, {"submission_id": "retained-id"})
+    assert list(path.parent.iterdir()) == []
+
+
+def test_submission_record_never_replaces_another_writers_record(store, monkeypatch):
+    path = store.directory / "submissions/record.json"
+    path.parent.mkdir(parents=True)
+    publish = cli.os.rename if cli.WINDOWS else cli.os.link
+
+    def raced(source, destination):
+        path.write_text('{"submission_id":"another-input"}', encoding="utf-8")
+        return publish(source, destination)
+
+    monkeypatch.setattr(cli.os, "rename" if cli.WINDOWS else "link", raced)
+    with pytest.raises(cli.CLIError, match="different saved input"):
+        cli.APIClient._save_submission(path, {"submission_id": "retained-id"})
+    assert json.loads(path.read_text()) == {"submission_id": "another-input"}
+    assert list(path.parent.iterdir()) == [path]
 
 
 @pytest.mark.parametrize("returned", ["b" * 40, None])
@@ -897,3 +1434,456 @@ def test_version_is_reported(capsys):
     with pytest.raises(SystemExit) as stopped:
         cli.main(["--version"])
     assert stopped.value.code == 0 and capsys.readouterr().out.strip() == f"wiki {__version__}"
+
+
+def test_conversation_lost_reply_keeps_ids_without_automatic_replay_or_prompt_storage(store):
+    store.put(cli.oauth_key("https://wiki.example"), {"access_token": "synthetic", "expires_at": time.time() + 600})
+    calls = []
+
+    def handle(request):
+        calls.append(json.loads(request.content))
+        [receipt] = (store.directory / "conversations").glob("*.json")
+        saved = json.loads(receipt.read_text())
+        assert saved["request_id"] == "a" * 32
+        assert "Synthetic private prompt" not in receipt.read_text()
+        if len(calls) == 1:
+            raise httpx.ReadTimeout("Synthetic response lost after broker acceptance")
+        return httpx.Response(200, json={"turn": "b" * 32, "state": "accepted"})
+
+    client = cli.APIClient("https://wiki.example", store, httpx.Client(transport=httpx.MockTransport(handle)))
+    data = {"request_id": "a" * 32, "conversation": "c" * 32, "prompt": "Synthetic private prompt"}
+    with pytest.raises(httpx.ReadTimeout):
+        client.conversation_request("d" * 16, "submit", data)
+    assert len(calls) == 1
+    assert client.conversation_request("d" * 16, "submit", data)["turn"] == "b" * 32
+    assert calls[0] == calls[1]
+    with pytest.raises(cli.CLIError, match="different saved input"):
+        client.conversation_request("d" * 16, "submit", {**data, "prompt": "Changed input"})
+    assert len(calls) == 2
+
+
+def test_hosted_parser_has_complete_controls_and_requires_retry_identity():
+    parser = cli.parser()
+    for arguments in (["conversation", "a" * 16], ["submit", "a" * 16, "b" * 32, "Prompt"],
+                      ["events", "a" * 16, "b" * 32], ["cancel", "a" * 16, "b" * 32, "c" * 32]):
+        with pytest.raises(SystemExit):
+            parser.parse_args(["session", *arguments])
+        parsed = parser.parse_args(["session", *arguments, "--request-id", "d" * 32])
+        assert parsed.request_id == "d" * 32
+    with pytest.raises(SystemExit):
+        parser.parse_args(["session", "connect", "a" * 16])
+
+
+def test_sync_waits_for_the_whole_bundle_to_stop_changing(copies, sync_intake, capsys, monkeypatch):
+    _, _, local = copies
+    posts, _, _ = sync_intake
+    folder = local / "raw/drop"
+    folder.mkdir(parents=True)
+    (folder / "a.txt").write_bytes(b"First half")
+    now = [cli.time.time_ns()]
+    monkeypatch.setattr(cli.time, "time_ns", lambda: now[0])
+
+    def sync():
+        assert cli.main(["sync", str(local), "--json"]) == 0
+        return json.loads(capsys.readouterr().out)["submissions"][0]["state"]
+
+    assert sync() == "waiting"
+    assert not posts
+    now[0] += 20_000_000_000
+    (folder / "a.txt").write_bytes(b"Full source")
+    (folder / "b.txt").write_bytes(b"Second source")
+    assert sync() == "waiting"
+    assert not posts
+    now[0] += 20_000_000_000
+    assert sync() == "waiting"
+    assert not posts
+    now[0] += 20_000_000_000
+    assert sync() == "queued"
+    assert len(posts) == 1
+    assert base64.b64decode(posts[0]["content_base64"]) == b"Full source"
+    assert [part["filename"] for part in posts[0]["attachments"]] == ["b.txt"]
+
+
+@pytest.mark.parametrize("status", [None, "failed", "cancelled", "interrupted"])
+def test_sync_resubmits_changed_unadmitted_or_failed_drop(copies, sync_intake, capsys, status):
+    _, _, local = copies
+    posts, jobs, flags = sync_intake
+    source = local / "raw/source.txt"
+    source.parent.mkdir()
+    source.write_bytes(b"Original")
+    flags["lose_reply"] = status is None
+    args = ["sync", str(local), "--quiet", "0", "--json"]
+    assert cli.main(args) == int(status is None)
+    capsys.readouterr()
+    job = next(iter(jobs.values()))
+    if status is None:
+        jobs.clear()
+        flags["lose_reply"] = False
+    else:
+        job["status"] = status
+        assert cli.main(args) == 0
+        row = json.loads(capsys.readouterr().out)["submissions"][0]
+        assert row["state"] == "failed" and row["job"] == job["id"]
+        assert "rename or edit the file to resubmit" in row["reason"].lower()
+    source.write_bytes(b"Replacement")
+    assert cli.main(args) == 0
+    assert len(posts) == 2
+    assert posts[0]["submission_id"] != posts[1]["submission_id"]
+    assert base64.b64decode(posts[1]["content_base64"]) == b"Replacement"
+
+
+@pytest.mark.parametrize("role", ["read", "contribute", "agent"])
+def test_read_only_sync_preserves_protected_edits_during_fast_forward(copies, sync_intake, store, capsys, role):
+    _, writer, local = copies
+    _, _, flags = sync_intake
+    flags["role"] = "contribute" if role == "agent" else role
+    if role == "agent":
+        store.set_agent("agent:fixture")
+        store.put(cli.agent_key("https://wiki.example", "agent:fixture"),
+                  {"access_token": "synthetic-person-token"})
+    publish_fixture(writer, {"raw/edited.txt": b"Original", "reference/removed.txt": b"Original"})
+    assert cli.main(["sync", str(local)]) == 0
+    capsys.readouterr()
+    (local / "raw/edited.txt").write_bytes(b"Staged edit")
+    git(local, "add", "raw/edited.txt")
+    (local / "raw/edited.txt").write_bytes(b"Unstaged edit")
+    (local / "reference/removed.txt").unlink()
+    revision = publish_fixture(writer, {"raw/edited.txt": b"Published edit", "reference/removed.txt": b"Updated",
+                                        "wiki/new.md": b"# Published"})
+    assert cli.main(["sync", str(local), "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["status"] == "read-only"
+    assert {row["path"] for row in report["warnings"]} == {"raw/edited.txt", "reference/removed.txt"}
+    assert git(local, "rev-parse", "HEAD") == revision
+    assert git(local, "show", ":raw/edited.txt") == "Staged edit"
+    assert (local / "raw/edited.txt").read_bytes() == b"Unstaged edit"
+    assert (local / "reference/removed.txt").read_bytes() == b"Updated"
+    assert (local / "wiki/new.md").read_bytes() == b"# Published"
+
+
+def test_read_only_fast_forward_updates_a_touched_clean_file(copies, sync_intake):
+    _, writer, local = copies
+    _, _, flags = sync_intake
+    flags["role"] = "read"
+    publish_fixture(writer, {"raw/source.txt": b"Original", "wiki/page.md": b"Base page"})
+    assert cli.main(["sync", str(local)]) == 0
+    source = local / "raw/source.txt"
+    source.write_bytes(b"Local edit")
+    page = local / "wiki/page.md"
+    os.utime(page, (1_600_000_000, 1_600_000_000))
+    revision = publish_fixture(writer, {"raw/source.txt": b"Updated", "wiki/page.md": b"Incoming"})
+    assert cli.main(["sync", str(local)]) == 0
+    assert git(local, "rev-parse", "HEAD") == revision
+    assert page.read_bytes() == b"Incoming"
+    assert source.read_bytes() == b"Local edit"
+
+
+@pytest.mark.parametrize("staged_removal", [False, True])
+def test_contribute_sync_never_submits_an_edit_of_a_refiled_original(copies, sync_intake, capsys, staged_removal):
+    _, writer, local = copies
+    posts, _, flags = sync_intake
+    flags["role"] = "contribute"
+    path = "raw/source.txt"
+    base = publish_fixture(writer, {path: b"Original"})
+    assert cli.main(["sync", str(local)]) == 0
+    capsys.readouterr()
+    source = local / path
+    if staged_removal:
+        git(local, "rm", "--cached", path)
+    source.write_bytes(b"Local annotations")
+    (writer / path).unlink()
+    filed = "raw/moved/source.txt"
+    revision = publish_fixture(writer, {filed: b"Original"})
+    args = ["sync", str(local), "--quiet", "0", "--json"]
+    for _ in range(2):
+        assert cli.main(args) == 1
+        report = json.loads(capsys.readouterr().out)
+        assert path in report["error"]
+        assert report["warnings"][0]["path"] == path
+        assert git(local, "rev-parse", "HEAD") == base
+        assert source.read_bytes() == b"Local annotations"
+        assert not posts
+    source.rename(local / "annotations.txt")
+    assert cli.main(args) == 0
+    assert git(local, "rev-parse", "HEAD") == revision
+    assert (local / filed).read_bytes() == b"Original"
+    assert (local / "annotations.txt").read_bytes() == b"Local annotations"
+    assert not posts
+
+
+@pytest.mark.parametrize("final", ["completed", None])
+def test_status_wait_retries_network_and_server_errors(store, monkeypatch, capsys, final):
+    server = "https://wiki.example"
+    store.set_server(server)
+    store.put(cli.oauth_key(server), {"access_token": "fixture", "expires_at": 4102444800})
+    monkeypatch.setattr(cli, "CredentialStore", lambda: store)
+    now = [0.0]
+    monkeypatch.setattr(cli.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(cli.time, "sleep", lambda delay: now.__setitem__(0, now[0] + delay))
+    attempts = []
+
+    def reply(request):
+        attempts.append(now[0])
+        if len(attempts) == 1:
+            return httpx.Response(200, json={"id": "fixture-job", "status": "running"})
+        if len(attempts) == 2:
+            raise httpx.ConnectError("Synthetic disconnect")
+        if len(attempts) == 3 or final is None:
+            return httpx.Response(503)
+        return httpx.Response(200, json={"id": "fixture-job", "status": final})
+
+    api_client = cli.APIClient
+    with httpx.Client(transport=httpx.MockTransport(reply)) as http:
+        monkeypatch.setattr(cli, "APIClient", lambda server, store: api_client(server, store, http))
+        assert cli.main(["status", "fixture-job", "--wait", "--timeout", "7"]) == (0 if final else 4)
+    assert attempts[:4] == [0, 1, 2, 4]
+    output = capsys.readouterr()
+    assert json.loads(output.out)["status"] == (final or "running")
+    assert ("Could not observe" in output.err) == (final is None)
+
+
+def test_sync_refuses_lfs_pointer_as_an_original(copies, sync_intake, capsys):
+    _, _, local = copies
+    posts, _, _ = sync_intake
+    (local / "raw").mkdir()
+    (local / "raw/copied.txt").write_bytes(
+        b"version https://git-lfs.github.com/spec/v1\noid sha256:" + b"a" * 64 + b"\nsize 123\n")
+    assert cli.main(["sync", str(local), "--quiet", "0", "--json"]) == 1
+    assert "Git LFS pointer" in json.loads(capsys.readouterr().out)["error"]
+    assert not posts
+
+
+@pytest.mark.parametrize("batch", [False, True])
+def test_sync_reports_ignored_raw_paths_in_read_only_agents(copies, sync_intake, store, capsys, batch):
+    _, _, local = copies
+    posts, _, flags = sync_intake
+    flags["role"] = "contribute"
+    store.set_agent("agent:fixture")
+    store.put(cli.agent_key("https://wiki.example", "agent:fixture"),
+              {"access_token": "synthetic-person-token"})
+    ignored = {"Raw/wrong.txt": "lowercase", "raw/deadbeef": "temporary",
+               "raw/notes.bak": "temporary", "raw/report.download/piece.txt": "temporary",
+               "raw/report.crdownload": "temporary", "raw/report.part": "temporary",
+               "raw/report.partial": "temporary", "raw/noise.scratch": "Git ignore",
+               "raw/large.txt": "upload limit", "raw/new.txt": "contribute access"}
+    (local / ".git/info/exclude").write_text("*.scratch\n")
+    for path in ignored:
+        target = local / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"a" * (129 if path.endswith("large.txt") else 1))
+
+    args = ["sync", "--all", "--root", str(local.parent)] if batch else ["sync", str(local)]
+    assert cli.main([*args, "--json"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    report = result["copies"][0] if batch else result
+    assert report["status"] == "read-only"
+    assert {row["path"] for row in report["skipped"]} == ignored.keys()
+    assert all(ignored[row["path"]] in row["reason"] for row in report["skipped"])
+    assert cli.main(args) == 0
+    stderr = capsys.readouterr().err
+    assert all(path in stderr and reason in stderr for path, reason in ignored.items())
+    assert not posts
+
+
+def test_sync_waits_for_same_size_copy_with_fixed_timestamps(copies, sync_intake, capsys, monkeypatch):
+    _, _, local = copies
+    posts, _, _ = sync_intake
+    source = local / "raw/source.txt"
+    source.parent.mkdir()
+    source.write_bytes(b"\0" * 64)
+    pinned = 1_600_000_000
+    os.utime(source, (pinned, pinned))
+    creation = source.stat().st_ctime_ns
+    fields = cli._stat_fields
+
+    def windows_fields(info):
+        size, mtime, ctime, inode = fields(info)
+        if inode == source_inode:
+            ctime = creation
+        return [size, mtime, ctime, inode]
+
+    source_inode = source.stat().st_ino
+    now = [cli.time.time_ns()]
+    monkeypatch.setattr(cli, "_stat_fields", windows_fields)
+    monkeypatch.setattr(cli.time, "time_ns", lambda: now[0])
+
+    def sync():
+        assert cli.main(["sync", str(local), "--json"]) == 0
+        return json.loads(capsys.readouterr().out)["submissions"][0]["state"]
+
+    assert sync() == "waiting"
+    assert sync() == "waiting"
+    with source.open("r+b") as stream:
+        stream.write(b"A" * 32)
+    os.utime(source, (pinned, pinned))
+    now[0] += 21_000_000_000
+    assert sync() == "waiting"
+    assert not posts
+
+    with source.open("r+b") as stream:
+        stream.seek(32)
+        stream.write(b"B" * 32)
+    os.utime(source, (pinned, pinned))
+    now[0] += 21_000_000_000
+    assert sync() == "waiting"
+    assert not posts
+    now[0] += 21_000_000_000
+    assert sync() == "queued"
+    assert len(posts) == 1
+    assert base64.b64decode(posts[0]["content_base64"]) == b"A" * 32 + b"B" * 32
+
+
+def test_sync_defers_a_file_that_changes_during_read_even_with_zero_quiet(copies, sync_intake, capsys, monkeypatch):
+    _, _, local = copies
+    posts, _, _ = sync_intake
+    source = local / "raw/source.txt"
+    source.parent.mkdir()
+    source.write_bytes(b"Partial")
+    git(local, "config", "--local", "wikihub.quietSeconds", "0")
+    original_open = Path.open
+
+    class ChangingStream:
+        def __enter__(self):
+            self.stream = original_open(source, "rb")
+            return self
+
+        def __exit__(self, *_):
+            self.stream.close()
+
+        def fileno(self):
+            return self.stream.fileno()
+
+        def read(self, limit):
+            partial = self.stream.read(limit)
+            with original_open(source, "wb") as replacement:
+                replacement.write(b"Complete")
+            return partial
+
+    def open_path(path, mode="r", *args, **kwargs):
+        if path == source and mode == "rb":
+            return ChangingStream()
+        return original_open(path, mode, *args, **kwargs)
+
+    with monkeypatch.context() as nested:
+        nested.setattr(Path, "open", open_path)
+        assert cli.main(["sync", str(local), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["submissions"][0]["state"] == "waiting"
+    assert not posts
+    assert cli.main(["sync", str(local), "--json"]) == 0
+    assert base64.b64decode(posts[0]["content_base64"]) == b"Complete"
+
+
+@pytest.mark.parametrize("change", ["delete", "to-folder", "to-file"])
+@pytest.mark.parametrize("staged", [False, True])
+def test_read_only_sync_refuses_to_replace_edited_originals(copies, sync_intake, capsys, change, staged):
+    _, writer, local = copies
+    _, _, flags = sync_intake
+    flags["role"] = "read"
+    path = "raw/node/child.txt" if change == "to-file" else "raw/node"
+    base = publish_fixture(writer, {path: b"Original"})
+    assert cli.main(["sync", str(local)]) == 0
+    capsys.readouterr()
+    (local / path).write_bytes(b"Staged original" if staged else b"Local bytes")
+    if staged:
+        git(local, "add", path)
+        (local / path).write_bytes(b"Local bytes")
+    (writer / path).unlink()
+    if change == "to-file":
+        (writer / "raw/node").rmdir()
+    changes = {"wiki/new.md": b"# Accepted"}
+    if change != "delete":
+        changes["raw/node" if change == "to-file" else "raw/node/child.txt"] = b"Incoming"
+    publish_fixture(writer, changes)
+    assert cli.main(["sync", str(local), "--json"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["warnings"][0]["path"] == path
+    assert path in report["error"]
+    assert git(local, "rev-parse", "HEAD") == base
+    assert (local / path).read_bytes() == b"Local bytes"
+    assert not (local / "wiki/new.md").exists()
+    if staged:
+        assert git(local, "show", f":{path}") == "Staged original"
+
+
+def test_read_only_overlap_keeps_the_index_if_an_unrelated_file_blocks_sync(copies, sync_intake, capsys):
+    _, writer, local = copies
+    _, _, flags = sync_intake
+    flags["role"] = "read"
+    base = publish_fixture(writer, {"raw/source.txt": b"Original"})
+    assert cli.main(["sync", str(local)]) == 0
+    capsys.readouterr()
+    source = local / "raw/source.txt"
+    source.write_bytes(b"Staged")
+    git(local, "add", "raw/source.txt")
+    source.write_bytes(b"Local")
+    (local / ".git/info/exclude").write_text("/held.txt\n")
+    (local / "held.txt").write_bytes(b"Untracked and ignored")
+    publish_fixture(writer, {"raw/source.txt": b"Updated", "held.txt": b"Incoming"})
+    assert cli.main(["sync", str(local), "--json"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert "held.txt" in report["error"]
+    assert git(local, "rev-parse", "HEAD") == base
+    assert git(local, "show", ":raw/source.txt") == "Staged"
+    assert source.read_bytes() == b"Local"
+    assert (local / "held.txt").read_bytes() == b"Untracked and ignored"
+
+
+@pytest.mark.parametrize("corrupted", [
+    "not-json{",
+    "null",
+    "[]",
+    '{"_wiki_hub_keyring": 1, "generation": "bad", "count": 999}',
+])
+def test_put_keyring_overwrites_corrupted_previous_entry(store, corrupted):
+    store.keyring.set_password("wiki-hub", "oauth:test", corrupted)
+    store._put_keyring("oauth:test", {"access_token": "fresh-token"})
+    assert store.get("oauth:test") == {"access_token": "fresh-token"}
+
+
+@pytest.mark.parametrize("agent,role,expected_requested_write", [
+    (False, "read", True),
+    (False, "contribute", True),
+    (True, "write", False),
+])
+def test_discovery_sets_requested_write_for_humans_even_when_initial_role_is_read_only(
+    copies, store, tmp_path, monkeypatch, agent, role, expected_requested_write
+):
+    remote, _, _ = copies
+    if agent:
+        store.set_agent("agent:fixture")
+    root = tmp_path / "discovered"
+    root.mkdir()
+    url = "https://git.example.test/operator/pilot.git"
+
+    def request(self, method, path, **kwargs):
+        if path == "/api/wikis":
+            return [{"slug": "pilot"}]
+        if path.endswith("/copy-access"):
+            return {"wiki": "pilot", "role": role, "local_copies": True}
+        assert path.endswith("/clone") and kwargs["json"] == {"write": False}
+        return {"url": url, "wiki": "pilot", "username": "reader", "token": "secret-discovery", "write": False}
+
+    run = cli.git_run
+
+    def local_clone(arguments, directory, credentials=None, **kwargs):
+        if arguments[0] == "clone":
+            result = run(["clone", str(remote), arguments[2]], directory)
+            run(["config", "remote.origin.url", url], Path(arguments[2]))
+            return result
+        return run(arguments, directory, credentials, **kwargs)
+
+    monkeypatch.setattr(cli.APIClient, "request", request)
+    monkeypatch.setattr(cli, "git_run", local_clone)
+    client = cli.APIClient("https://wiki.example", store)
+    result = cli.discover_copies(root, client)
+    assert [r["status"] for r in result] == ["cloned"]
+    saved = store.get(cli.repo_key(root / "pilot"))
+    assert saved["write"] is False
+    assert saved["requested_write"] is expected_requested_write
+
+    if not agent and role == "read":
+        explicit_dir = tmp_path / "explicit-ro"
+        cli.clone(client, "pilot", explicit_dir, read_only=True, quiet=True)
+        explicit_saved = store.get(cli.repo_key(explicit_dir))
+        assert explicit_saved["write"] is False
+        assert explicit_saved["requested_write"] is False

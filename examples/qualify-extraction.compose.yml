@@ -1,0 +1,61 @@
+name: wiki-extraction-qualification
+
+x-runtime: &runtime
+  image: ${WIKI_HUB_IMAGE:-wiki-hub-local}
+  user: "1001:1001"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  init: true
+  restart: "no"
+  networks: [extraction]
+
+services:
+  inputs:
+    <<: *runtime
+    user: "0:0"
+    entrypoint: [python, /probe/make-extraction-inputs.py, /inputs]
+    mem_limit: 1536m
+    memswap_limit: 1536m
+    pids_limit: 32
+    volumes:
+      - ../scripts/make-extraction-inputs.py:/probe/make-extraction-inputs.py:ro
+      - inputs:/inputs
+    profiles: [generate]
+
+  extractor:
+    <<: *runtime
+    entrypoint: [wiki-extractor]
+    mem_limit: 768m
+    memswap_limit: 768m
+    pids_limit: 128
+    tmpfs:
+      - /scratch:rw,nosuid,nodev,noexec,size=512m,uid=1001,gid=1001,mode=0700
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8200/health', timeout=3)"]
+      interval: 2s
+      timeout: 4s
+      retries: 15
+
+  hub:
+    <<: *runtime
+    entrypoint: [python, /probe/qualify-extraction.py]
+    mem_limit: 512m
+    memswap_limit: 512m
+    pids_limit: 128
+    environment:
+      WIKI_EXTRACTION_URL: http://extractor:8200
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=256m,uid=1001,gid=1001,mode=1777
+    volumes:
+      - ../scripts/qualify-extraction.py:/probe/qualify-extraction.py:ro
+      - inputs:/inputs:ro
+    depends_on:
+      extractor:
+        condition: service_healthy
+
+networks:
+  extraction: {internal: true}
+
+volumes:
+  inputs: {}

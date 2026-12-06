@@ -6,10 +6,12 @@ import json
 import sqlite3
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import AsyncExitStack
 
 import httpx
 import pytest
 from fastmcp import Client
+from fastmcp.server.auth import AccessToken
 from test_http_mcp import FixtureVerifier
 
 from wiki_hub import cli
@@ -29,7 +31,6 @@ async def test_archive_preserves_content_grants_and_copy_policy(service, monkeyp
     job = await service.ingest("owner", "handbook", "note.txt", base64.b64encode(b"Workshop").decode())
     await asyncio.gather(*service.tasks)
     history = await service.history("owner", "handbook")
-    page = await service.read_page("reader", "handbook", "wiki/workshop.md")
     grants = service.state.grants("handbook")
     events = []
     monkeypatch.setattr(service.forgejo, "set_archived", lambda *a: events.append(("archive", a[-1])))
@@ -40,17 +41,16 @@ async def test_archive_preserves_content_grants_and_copy_policy(service, monkeyp
     assert events == [("archive", True), ("revoke", "owner"), ("revoke", "reader"), ("revoke", "writer")]
     assert [r["slug"] for r in await service.list_wikis("owner")] == ["current"]
     assert len(await service.list_wikis("owner", include_archived=True)) == 2
-    assert await service.read_page("reader", "handbook", "wiki/workshop.md") == page
-    assert await service.history("owner", "handbook") == history
     assert service.state.grants("handbook") == grants
-    assert (await service.job("reader", job["id"]))["status"] == "completed"
-    assert (await service.copy_access("writer", "handbook"))["role"] == "read"
-    assert (await service.clone("writer", "handbook"))["write"] is False
-    assert (await service.clone("reader", "handbook"))["write"] is False
     assert service.state.copies_allowed("owner", "handbook")
-    for operation in (service.ingest("writer", "handbook", "new.txt", "bmV3"),
+    assert not service.copies_allowed("owner", "handbook")
+    for operation in (service.read_page("reader", "handbook", "wiki/workshop.md"),
+                      service.history("owner", "handbook"), service.job("reader", job["id"]),
+                      service.copy_access("writer", "handbook"), service.clone("writer", "handbook"),
+                      service.clone("reader", "handbook"),
+                      service.ingest("writer", "handbook", "new.txt", "bmV3"),
                       service.rollback("owner", "handbook", history[-1]["revision"])):
-        with pytest.raises(Denied, match="read-only"):
+        with pytest.raises(Denied, match="content is sealed"):
             await operation
     with pytest.raises(ContentError, match="wiki reopen"):
         await service.create("owner", "handbook", "New title")
@@ -76,7 +76,8 @@ async def test_only_human_wiki_admins_archive(service):
                 await service.archive(subject, "handbook", archived)
     await service.share("owner", "handbook", "delegate", "admin")
     await service.archive("delegate", "handbook", True)
-    assert await service.pages(agent["id"], "handbook")
+    with pytest.raises(Denied, match="content is sealed"):
+        await service.pages(agent["id"], "handbook")
     with pytest.raises(Denied):
         await service.ingest(agent["id"], "handbook", "note.txt", "bmV3")
     await service.archive("delegate", "handbook", False)
@@ -88,7 +89,7 @@ async def test_agent_grants_can_be_prepared_while_archived_without_enabling_inge
     await service.archive("owner", "handbook", True)
     await service.share("owner", "handbook", agent["id"], "contribute")
     assert service.state.role(agent["id"], "handbook") == "contribute"
-    with pytest.raises(Denied, match="read-only"):
+    with pytest.raises(Denied, match="content is sealed"):
         await service.ingest(agent["id"], "handbook", "note.txt", "bmV3")
     await service.archive("owner", "handbook", False)
     assert service.allowed(agent["id"], "handbook", "contribute")
@@ -123,7 +124,8 @@ async def test_backend_failure_stays_read_only_across_restart_and_explicit_retry
         await service.archive("owner", "handbook", True)
     assert State(service.settings.state_dir).wiki("handbook")["status"] == "archiving"
     assert (await service.archive("owner", "handbook"))["pending"]
-    assert (await service.clone("owner", "handbook"))["write"] is False
+    with pytest.raises(Denied, match="content is sealed"):
+        await service.clone("owner", "handbook")
     monkeypatch.setattr(service.forgejo, failure, original)
     await service.archive("owner", "handbook", True)
     monkeypatch.setattr(service.forgejo, failure, unavailable)
@@ -202,7 +204,7 @@ async def test_archive_waits_for_publication_but_not_for_model(service, monkeypa
         await asyncio.gather(*service.tasks)
         if archive:
             await archive
-    assert (await service.job("owner", job["id"]))["status"] == "completed"
+    assert service.state.job(job["id"])["status"] == "completed"
     assert service.state.wiki("handbook")["status"] == "archived"
 
 
@@ -283,7 +285,7 @@ async def test_archive_http_validation_and_existing_mcp_session(settings, servic
             assert len((await mcp.call_tool("wiki_list", {})).data) == 1
             assert (await client.post(path, json={"archived": True})).status_code == 200
             assert (await mcp.call_tool("wiki_list", {})).data == []
-            assert not (await mcp.call_tool("wiki_pages", {"wiki": "handbook"})).is_error
+            assert (await mcp.call_tool("wiki_pages", {"wiki": "handbook"}, raise_on_error=False)).is_error
             result = await mcp.call_tool("wiki_ingest", {"wiki": "handbook", "filename": "note.txt",
                                                        "content_base64": "bmV3"}, raise_on_error=False)
             assert result.is_error
@@ -331,3 +333,141 @@ def test_cli_archive_uses_human_api(tmp_path, monkeypatch, capsys, action):
     monkeypatch.setattr(cli, "APIClient", lambda *_a: client)
     assert cli.main([action, "handbook"]) == 0
     assert "synthetic-secret" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("status", ["archived", "archiving", "reopening"])
+async def test_all_content_api_routes_and_connected_mcp_tools_are_sealed(settings, service, status):
+    """Exercise the public boundaries for every grant, including an already connected tool client."""
+    await service.create("owner", "handbook", "Handbook")
+    await service.share("owner", "handbook", "stranger", "admin")
+    await service.share("owner", "handbook", "reader", "read")
+    agent = await service.add_agent("owner", "Archive boundary fixture")
+    await service.share("owner", "handbook", agent["id"], "contribute")
+    job = await service.ingest("owner", "handbook", "note.txt", "bm90ZQ==", submission_id="retained-source")
+    await asyncio.gather(*service.tasks)
+    revision = service.state.job(job["id"])["revision"]
+    subjects = ["owner", "stranger", "reader", agent["id"]]
+    # These sessions begin while the content is still readable.
+    async with AsyncExitStack() as stack:
+        clients = {}
+        for subject in subjects:
+            clients[subject] = await stack.enter_async_context(Client(create_mcp(
+                service, subject_provider=lambda subject=subject: subject)))
+            assert not (await clients[subject].call_tool("wiki_pages", {"wiki": "handbook"})).is_error
+        await service.archive("owner", "handbook", True)
+        if status != "archived":
+            service.state.archive_transition("handbook", status)
+        # Any new backend credential issuance is a regression, regardless of its response.
+        def unexpected_credential(*args, **kwargs):
+            pytest.fail("A sealed wiki attempted to issue a Git credential")
+        service.forgejo.clone_credential = unexpected_credential
+        for subject in subjects:
+            assert await service.list_wikis(subject) == []
+            metadata = await service.list_wikis(subject, include_archived=True)
+            if subject.startswith("agent:"):
+                assert metadata == []
+                with pytest.raises(Denied, match="content is sealed"):
+                    service.allowed(subject, "handbook", metadata=True)
+            else:
+                assert metadata[0]["status"] == status and "description" not in metadata[0]
+            mcp = clients[subject]
+            calls = [
+                ("wiki_pages", {"wiki": "handbook"}),
+                ("wiki_read", {"wiki": "handbook", "path": "wiki/index.md", "revision": revision}),
+                ("wiki_search", {"wiki": "handbook", "query": "Workshop"}),
+                ("wiki_jobs", {"wiki": "handbook"}),
+                ("wiki_ingest_status", {"job_id": job["id"]}),
+                ("wiki_history", {"wiki": "handbook"}),
+                ("wiki_extract", {"wiki": "handbook", "filename": "note.txt", "content_base64": "bm90ZQ=="}),
+                ("wiki_ingest", {"wiki": "handbook", "filename": "note.txt", "content_base64": "bm90ZQ=="}),
+                ("wiki_maintain", {"wiki": "handbook", "instructions": "Update headings", "submission_id": "edit"}),
+                ("wiki_undo_ingest", {"job_id": job["id"]}),
+            ]
+            for name, arguments in calls:
+                result = await mcp.call_tool(name, arguments, raise_on_error=False)
+                assert result.is_error, (subject, name, result)
+            assert (await mcp.call_tool("wiki_list", {})).data == []
+            assert (await mcp.call_tool("wiki_search", {"query": "Workshop"})).data["results"] == []
+        # API uses the normal identity verifier for humans and native registered agent credentials.
+        class Readers(FixtureVerifier):
+            async def verify_token(self, token):
+                if token == "reader-token":
+                    return AccessToken(token=token, client_id="fixture", subject="reader", scopes=["wiki:access"],
+                                       claims={"sub": "reader"})
+                return await super().verify_token(token)
+        app = create_app(settings, service, Readers())
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=settings.public_url) as api:
+            for subject, token in [("owner", "owner-token"), ("stranger", "stranger-token"),
+                                   ("reader", "reader-token"), (agent["id"], agent["credential"])]:
+                headers = {"Authorization": "Bearer " + token}
+                for path in ("pages", "page?path=wiki/index.md&revision=" + revision,
+                             "search?q=Workshop", "history", "copy-access", "jobs",
+                             "document?path=raw/note.txt"):
+                    response = await api.get("/api/wikis/handbook/" + path, headers=headers)
+                    assert response.status_code == 403 and "content is sealed" in response.text, (subject, path)
+                for path in ("/api/jobs/" + job["id"], "/api/wikis/handbook/submissions/retained-source"):
+                    response = await api.get(path, headers=headers)
+                    assert response.status_code == 403 and "content is sealed" in response.text
+                for operation, data in [
+                    ("clone", {"write": False}), ("rollback", {"revision": revision}),
+                    ("extract", {"filename": "note.txt", "content_base64": "bm90ZQ=="}),
+                    ("ingest", {"filename": "note.txt", "content_base64": "bm90ZQ=="}),
+                    ("submissions", {"filename": "note.txt", "content_base64": "bm90ZQ==", "submission_id": "new"}),
+                    ("maintenance", {"instructions": "Update headings", "submission_id": "new-edit"}),
+                ]:
+                    response = await api.post("/api/wikis/handbook/" + operation, json=data, headers=headers)
+                    assert response.status_code == 403, (subject, operation, response.text)
+                assert (await api.post("/api/jobs/" + job["id"] + "/undo", json={}, headers=headers)).status_code == 403
+        assert (await service.access("stranger", "handbook"))["owner"] == "owner"
+        assert (await service.wiki_settings("stranger", "handbook"))["wiki"] == "handbook"
+        await service.share("stranger", "handbook", "new-reader", "read")
+        await service.share("stranger", "handbook", "new-reader", "none")
+        await service.archive("stranger", "handbook", False)
+        assert (await service.read_page("reader", "handbook", "wiki/index.md"))["revision"] == revision
+
+
+async def test_discovery_drops_overview_enriched_before_a_concurrent_archive(service, monkeypatch):
+    await service.create("owner", "one", "One")
+    await service.create("owner", "two", "Two")
+    described = []
+
+    def describe(slug, deadline):
+        if described:
+            service.state.archive_transition(described[0], "archiving")
+            service.state.archive_projected(described[0], True)
+        described.append(slug)
+        return "Synthetic content that must be sealed"
+
+    monkeypatch.setattr(service, "describe", describe)
+    result = await service.list_wikis("owner", include_archived=True)
+    sealed = next(wiki for wiki in result if wiki["slug"] == described[0])
+    assert sealed["status"] == "archived" and "description" not in sealed
+
+
+@pytest.mark.parametrize("status", ["archived", "archiving", "reopening"])
+async def test_startup_reconciles_legacy_copy_credentials_without_completing_transitions(service, monkeypatch, status):
+    await service.create("owner", "handbook", "Handbook")
+    await service.share("owner", "handbook", "reader", "read")
+    service.state.archive_transition("handbook", "archiving")
+    service.state.archive_projected("handbook", True)
+    if status != "archived":
+        service.state.archive_transition("handbook", status)
+    revoked = []
+    monkeypatch.setattr(service.forgejo, "revoke_copies", lambda owner, slug, subject: revoked.append(subject))
+    await service.reconcile_archive_seals()
+    assert revoked == ["owner", "reader"]
+    assert service.state.wiki("handbook")["status"] == status
+    revoked.clear()
+    await service.archive("owner", "handbook", True)
+    assert revoked == ["owner", "reader"]
+    assert service.state.wiki("handbook")["status"] == "archived"
+
+
+@pytest.mark.parametrize("status", ["initializing", "importing"])
+@pytest.mark.parametrize("archived", [True, False])
+async def test_archive_rejects_initializing_and_importing_wikis(service, status, archived):
+    await service.create("owner", "handbook", "Handbook")
+    service.state.lifecycle_status("handbook", status)
+    with pytest.raises(ContentError):
+        await service.archive("owner", "handbook", archived)
+    assert service.state.wiki("handbook")["status"] == status

@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}{{ path }} · {{ wiki.label }} · Wiki Hub{% endblock %}
+{% block content %}
+<a class="back" href="/wikis/{{ wiki.slug }}">← {{ wiki.label }}</a>
+<div class="page-top overview-top">
+  <div>
+    <p class="eyebrow">{{ wiki.label }}</p>
+    <h1>{{ path }}</h1>
+    <p class="muted small">Revision <code>{{ revision[:12] }}</code></p>
+  </div>
+</div>
+<article class="panel markdown-body">
+  {% if rendered_html is not none %}
+  {{ rendered_html | safe }}
+  {% else %}
+  <pre><code>{{ raw_content }}</code></pre>
+  {% endif %}
+</article>
+{% endblock %}

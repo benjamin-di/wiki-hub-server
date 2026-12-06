@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Trash · Wiki Hub{% endblock %}
+{% block content %}
+<div class="page-top">
+  <div>
+    <p class="eyebrow">Recovery</p>
+    <h1>Trash</h1>
+    <p class="muted">Deleted wikis are sealed and recoverable for 30 days. Restore returns each wiki to its previous state under current grants and account restrictions. Archived wikis stay archived; unfinished creation returns to recoverable setup. Interrupted ingests are not retried.</p>
+  </div>
+</div>
+<div id="message" class="status" role="status"></div>
+{% for wiki in wikis %}
+<section class="panel trash-row" data-wiki="{{ wiki.slug }}">
+  <div class="section-top">
+    <div>
+      <h2>{{ wiki.label or wiki.title }}</h2>
+      <p class="muted small"><code>{{ wiki.slug }}</code></p>
+    </div>
+    <span class="pill {{ 'pill-warning' if wiki.pending or wiki.status in ['trashing', 'restoring', 'purging'] else '' }}">{{ wiki.status }}{% if wiki.pending %} · Pending{% endif %}</span>
+  </div>
+  <dl class="facts">
+    <dt>Permanent deletion</dt>
+    <dd>{% if wiki.purge_time %}<time datetime="{{ wiki.purge_time }}">{{ wiki.purge_time }}</time> · {{ wiki.days_remaining }} day{{ '' if wiki.days_remaining == 1 else 's' }} remaining{% else %}Deadline unavailable. Refresh status before continuing.{% endif %}</dd>
+    <dt>State</dt>
+    <dd>{{ wiki.status }}{% if wiki.pending %} · Update pending. Completion has not been confirmed.{% endif %}</dd>
+  </dl>
+  <div class="actions">
+    {% if wiki.can_restore and wiki.status != 'purging' %}<form class="lifecycle-form" data-action="restore" data-wiki="{{ wiki.slug }}" data-title="{{ wiki.title }}"><button class="button primary" type="submit">{{ 'Retry restore' if wiki.status == 'restoring' else 'Restore' }}</button></form>{% endif %}
+    {% if wiki.status == 'trashing' or (wiki.status == 'trashed' and wiki.pending) %}<form class="lifecycle-form" data-action="trash" data-wiki="{{ wiki.slug }}" data-title="{{ wiki.title }}"><button class="button" type="submit">Retry move to Trash…</button></form>{% endif %}
+    {% if wiki.status in ['trashed', 'purging'] %}<form class="lifecycle-form" data-action="purge" data-wiki="{{ wiki.slug }}" data-title="{{ wiki.title }}"><button class="button danger" type="submit">{{ 'Retry permanent deletion…' if wiki.status == 'purging' else 'Delete permanently…' }}</button></form>{% endif %}
+  </div>
+</section>
+{% else %}
+<section class="empty">
+  <h2>Trash is empty.</h2>
+  <p class="muted">Deleted wikis appear here for 30 days before permanent removal.</p>
+</section>
+{% endfor %}
+<p class="help">Permanent deletion frees content and storage. A minimal name reservation permanently retains the original slug and every historical alias; a new wiki needs a different name. Existing clones and downloads cannot be recalled. Backups follow their own retention.</p>
+{% endblock %}

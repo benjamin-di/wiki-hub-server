@@ -12,8 +12,29 @@ from joserfc.jwk import KeySet
 
 from .auth import WIKI_SCOPE, identity_subject
 
+BASE_BROWSER_SCOPE = "openid profile email offline_access " + WIKI_SCOPE
+MAX_DISPLAY_GROUPS = 100
+MAX_DISPLAY_GROUP_LENGTH = 200
+
+
+def parse_display_groups(raw) -> list[str] | None:
+    """Validate an ID-token ``groups`` claim for switcher display filtering only."""
+    if not isinstance(raw, list) or len(raw) > MAX_DISPLAY_GROUPS:
+        return None
+    if any(not isinstance(item, str) or len(item) > MAX_DISPLAY_GROUP_LENGTH for item in raw):
+        return None
+    return list(raw)
+
 
 class IdentityUnavailable(Exception):
+    pass
+
+
+class DirectoryPersonNotFound(LookupError):
+    pass
+
+
+class DirectoryPersonRejected(ValueError):
     pass
 
 
@@ -43,7 +64,10 @@ class BrowserIdentity:
             response.raise_for_status()
             if len(response.content) > 1024 * 1024:
                 raise IdentityUnavailable("The identity response is too large.")
-            return response.json()
+            try:
+                return response.json()
+            except ValueError as exc:
+                raise IdentityUnavailable("The identity response is not valid JSON.") from exc
 
     async def metadata(self):
         if self.cached_metadata and self.metadata_until > time.monotonic():
@@ -98,11 +122,14 @@ class BrowserIdentity:
         return claims
 
     def client(self, token=None):
+        scope = BASE_BROWSER_SCOPE
+        if self.settings.suite_directory is not None:
+            scope = BASE_BROWSER_SCOPE + " groups"
         return AsyncOAuth2Client(
             client_id=self.settings.web_client_id, client_secret=self.settings.web_client_secret or None,
             token_endpoint_auth_method="client_secret_basic" if self.settings.web_client_secret else "none",
             redirect_uri=self.settings.public_url + "/auth/callback",
-            scope="openid profile email offline_access " + WIKI_SCOPE,
+            scope=scope,
             code_challenge_method="S256", token=token, transport=self.transport, timeout=10, trust_env=False,
         )
 
@@ -155,18 +182,30 @@ class BrowserIdentity:
         if not isinstance(sid, str) or len(sid) > 200:
             raise ValueError("Invalid provider session")
         token.update(_sid=sid, _issued_at=claims["iat"])
+        # Display groups only ever come from the validated identity token, never from a token response body.
+        token.pop("_groups", None)
+        if self.settings.suite_directory is not None:
+            token["_groups"] = parse_display_groups(claims.get("groups")) or []
         return token, profile(subject, claims)
 
     async def refresh(self, token, subject):
         metadata = await self.metadata()
         async with self.client(token) as client:
+            # A refresh never asks for more than the base scope: the provider keeps what the sign-in granted,
+            # and a session that began without the optional `groups` scope must still refresh.
             refreshed = dict(await client.refresh_token(
-                metadata["token_endpoint"], refresh_token=token["refresh_token"], resource=self.settings.oidc_audience))
+                metadata["token_endpoint"], refresh_token=token["refresh_token"], resource=self.settings.oidc_audience,
+                scope=BASE_BROWSER_SCOPE))
         refreshed.setdefault("refresh_token", token["refresh_token"])
+        # Display groups are captured at sign-in only. Never take them from a token response body or a
+        # refreshed identity token; they change at the next sign-in.
+        refreshed.pop("_groups", None)
         for name in ("_sid", "_issued_at"):
             if name in token:
                 refreshed[name] = token[name]
         await self.verify_access(refreshed, subject)
+        if self.settings.suite_directory is not None and "_groups" in token:
+            refreshed["_groups"] = parse_display_groups(token["_groups"]) or []
         return refreshed
 
 
@@ -177,36 +216,67 @@ class PocketDirectory:
         self.settings, self.identity = settings, identity
 
     @property
+    def configured(self):
+        return bool(self.settings.directory_url or self.settings.directory_api_key)
+
+    @property
     def enabled(self):
         return bool(self.settings.directory_url and self.settings.directory_api_key)
 
     async def get(self, path, **kwargs):
+        if not self.enabled:
+            raise IdentityUnavailable("The identity directory is not fully configured.")
         return await self.identity.get(self.settings.directory_url + "/api/" + path,
                                        headers={"X-API-KEY": self.settings.directory_api_key}, **kwargs)
 
+    @staticmethod
+    def _group_ids(groups):
+        if not isinstance(groups, list) or any(
+                not isinstance(group, dict) or not isinstance(group.get("id"), str) for group in groups):
+            raise IdentityUnavailable("The directory's group membership could not be read.")
+        return {group["id"] for group in groups}
+
     async def admission(self):
         client = await self.get("oidc/clients/" + quote(self.settings.web_client_id, safe=""))
-        if type(client.get("isGroupRestricted")) is not bool:
+        if not isinstance(client, dict) or type(client.get("isGroupRestricted")) is not bool:
             raise IdentityUnavailable("The directory's application admission could not be read.")
         if not client["isGroupRestricted"]:
             return None
-        return {group["id"] for group in client["allowedUserGroups"]}
+        return self._group_ids(client.get("allowedUserGroups"))
 
-    @staticmethod
-    def admitted(user, groups):
-        return (user.get("disabled") is False and (groups is None or bool(
-            groups & {group["id"] for group in user.get("userGroups", [])})))
+    @classmethod
+    def admitted(cls, user, groups):
+        if not isinstance(user, dict) or type(user.get("disabled")) is not bool:
+            raise IdentityUnavailable("The directory returned an invalid person record.")
+        if user["disabled"] is not False:
+            return False
+        if groups is None:
+            return True
+        return bool(groups & cls._group_ids(user.get("userGroups", [])))
 
     async def search(self, query):
         groups = await self.admission()
         result = await self.get("users", params={"search": query, "pagination[limit]": 20, "pagination[page]": 1})
-        rows = result if isinstance(result, list) else result["data"]
-        return [profile(user["id"], user) for user in rows[:20] if self.admitted(user, groups)]
+        rows = result if isinstance(result, list) else result.get("data") if isinstance(result, dict) else None
+        if not isinstance(rows, list):
+            raise IdentityUnavailable("The directory returned an invalid search result.")
+        people = []
+        for user in rows[:20]:
+            if not isinstance(user, dict) or not isinstance(user.get("id"), str):
+                raise IdentityUnavailable("The directory returned an invalid person record.")
+            if self.admitted(user, groups):
+                people.append(profile(user["id"], user))
+        return people
 
     async def display(self, subject):
-        user = await self.get("users/" + quote(subject, safe=""))
-        if user.get("id") != subject:
-            raise ValueError("Unexpected directory identity")
+        try:
+            user = await self.get("users/" + quote(subject, safe=""))
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 404:
+                raise DirectoryPersonNotFound("Person not found in the identity directory.") from None
+            raise
+        if not isinstance(user, dict) or user.get("id") != subject:
+            raise IdentityUnavailable("Unexpected directory identity")
         return profile(subject, user)
 
     async def resolve(self, subject):
@@ -215,8 +285,10 @@ class PocketDirectory:
             user = await self.get("users/" + quote(subject, safe=""))
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code == 404:
-                raise ValueError("Choose an active person admitted to Wiki Hub.") from None
+                raise DirectoryPersonRejected("Choose an active person admitted to Wiki Hub.") from None
             raise
-        if user.get("id") != subject or not self.admitted(user, groups):
-            raise ValueError("Choose an active person admitted to Wiki Hub.")
+        if not isinstance(user, dict) or user.get("id") != subject:
+            raise IdentityUnavailable("Unexpected directory identity")
+        if not self.admitted(user, groups):
+            raise DirectoryPersonRejected("Choose an active person admitted to Wiki Hub.")
         return profile(subject, user)

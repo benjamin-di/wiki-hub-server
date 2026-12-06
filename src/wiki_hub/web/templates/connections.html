@@ -1,12 +1,223 @@
 {% extends "base.html" %}
 {% block title %}Connections · Wiki Hub{% endblock %}
-{% block content %}<h1>Connections</h1><p class="muted">{% if recipient != person.subject %}Devices for {{ recipient_profile.name }} · {{ recipient }}{% else %}Your managed network drive devices{% endif %}</p><div id="message" class="status" role="status"></div>
-{% if enabled %}<section class="panel"><h2>Network drive</h2><p>Connect to <code>\\{{ drive.drive_server }}\{{ drive.drive_share }}</code>. Only wikis allowed by your current grants and copy settings appear.</p>
-<p>On Windows, use the <a href="/drive/windows">Windows connection helper</a> from PowerShell, or create a device below for manual setup.</p></section>
-{% for device in devices %}<section class="panel"><h2>{{ device.name }}</h2><p class="help">Account <code>{{ device.account }}</code> · Created <time datetime="{{ device.created }}">{{ device.created[:19] | replace('T', ' ') }} UTC</time></p><p>{{ 'Revoked' if device.revoked else 'Connected' if device.connected else 'Not currently connected' }}</p>
-{% if device.pending %}<div class="notice">This device change is pending file-server confirmation. Revocation is not complete until the server confirms it.</div>{% endif %}
-{% if not device.revoked or device.pending %}<form class="manage-form" data-endpoint="/ui/api/devices/{{ device.id }}/revoke" data-pending-message="Device revocation is pending file-server confirmation. Existing connections may remain. Refresh status or retry revocation to finish." data-confirm="Revoke this device? Existing drive connections must be stopped by the file server."><button class="button danger" type="submit">{{ 'Retry revocation of ' if device.revoked else 'Revoke ' }}{{ device.name }}</button></form>{% endif %}</section>{% else %}<p>No drive devices registered.</p>{% endfor %}
-{% if recipient == person.subject %}<section class="panel"><h2>Connect a device</h2><p>The password is shown once after file-server confirmation. Keep it in your computer's credential manager. If the password is lost, revoke that device and create a replacement.</p><form class="manage-form" data-endpoint="/ui/api/devices" data-registration="device"><label for="device-name">Device name</label><input id="device-name" name="name" maxlength="64" required><button class="button primary" type="submit">Create device credentials</button></form></section>{% endif %}
-{% else %}<section class="panel"><h2>Network drive unavailable</h2><p>This installation has no network drive configured. Use the Wiki CLI or an authorized MCP connection.</p></section>{% endif %}
-<section class="panel"><h2>Wiki CLI and MCP</h2><p>Sign in to the CLI against this Wiki Hub origin. MCP clients use the configured Wiki Hub connection; each person's current wiki grants apply.</p><p class="help">Revoking a drive device does not revoke a CLI or identity-provider session. Use Sign out here for this browser; immediate account offboarding belongs in Administration.</p></section>
+{% block content %}
+<div class="page-top">
+  <div>
+    <p class="eyebrow">Connect</p>
+    <h1>Connections</h1>
+    <p class="muted">{% if recipient != person.subject %}Devices for {{ recipient_profile.name }} · {{ recipient }}{% else %}Connect your computers and tools to Wiki Hub.{% endif %}</p>
+  </div>
+  {% if dav_enabled and recipient == person.subject %}
+  <a class="button primary" href="/desktop">Set up OpenCloud Desktop</a>
+  {% elif enabled and recipient == person.subject %}
+  <a class="button primary" href="/drive/windows?format=page">Connect Windows PC</a>
+  {% endif %}
+</div>
+<div id="message" class="status" role="status"></div>
+
+{% if dav_enabled %}
+<section class="panel conn-recommended" aria-labelledby="desktop-sync-heading">
+  <div class="section-top">
+    <div>
+      <div class="device-head">
+        <h2 id="desktop-sync-heading">OpenCloud Desktop</h2>
+        <span class="pill pill-accent">Recommended · Works anywhere</span>
+      </div>
+      <p class="muted small">Browse, edit pages, and drop files into <code>raw/</code> directly from Windows Explorer, macOS Finder, or Linux over HTTPS—no VPN or local network needed.</p>
+    </div>
+    {% if desktop_app %}
+    <span class="pill pill-success"><span class="status-dot" aria-hidden="true"></span>Last seen</span>
+    {% else %}
+    <span class="pill"><span class="status-dot" aria-hidden="true"></span>Not set up yet</span>
+    {% endif %}
+  </div>
+  <div class="conn-meta">
+    <div class="conn-meta-item">
+      <span class="conn-meta-label">Server address</span>
+      <span class="conn-copy-row"><code>{{ origin }}</code><button type="button" class="button subtle btn-xs" data-copy="{{ origin }}" aria-label="Copy OpenCloud server address">Copy</button></span>
+    </div>
+    <div class="conn-meta-item">
+      <span class="conn-meta-label">Status</span>
+      <span>{% if desktop_app %}Last active <time datetime="{{ desktop_app.last_seen }}" title="{{ desktop_app.last_seen[:19] | replace('T', ' ') }} UTC" data-relative>{{ desktop_app.last_seen[:16] | replace('T', ' ') }} UTC</time>{% else %}Ready to connect with your usual sign-in{% endif %}</span>
+    </div>
+    <div class="conn-meta-item">
+      <span class="conn-meta-label">Authorization</span>
+      <a class="text-link" href="{{ authorized_apps_url }}" rel="noreferrer">Manage in identity provider →</a>
+    </div>
+  </div>
+  {% if recipient == person.subject %}
+  <p class="member-controls">
+    <a class="button primary" href="/desktop">{{ 'Install & setup guide' if desktop_app else 'Set up OpenCloud Desktop' }} <span aria-hidden="true">→</span></a>
+    <a class="button subtle" href="/agents">Review connected apps</a>
+  </p>
+  {% endif %}
+</section>
+{% endif %}
+
+{% if enabled %}
+<section class="panel">
+  <div class="section-top">
+    <div>
+      <h2>Network drive{% if dav_enabled %} <span class="muted small">(LAN · no install)</span>{% endif %}</h2>
+      <p class="muted small">{% if dav_enabled %}Alternative SMB drive for computers on your local network where you prefer not to install OpenCloud Desktop. {% endif %}Only wikis allowed by your current grants and copy settings appear on your drive.</p>
+    </div>
+    {% if file_server == 'available' %}
+    <span class="pill pill-success"><span class="status-dot" aria-hidden="true"></span>File server online</span>
+    {% elif file_server == 'lagging' %}
+    <span class="pill pill-warning"><span class="status-dot" aria-hidden="true"></span>File server syncing</span>
+    {% else %}
+    <span class="pill pill-danger"><span class="status-dot" aria-hidden="true"></span>File server unavailable</span>
+    {% endif %}
+  </div>
+  <div class="conn-meta">
+    <div class="conn-meta-item">
+      <span class="conn-meta-label">Share address</span>
+      <span class="conn-copy-row"><code>\\{{ drive.drive_server }}\{{ drive.drive_share }}</code><button type="button" class="button subtle btn-xs" data-copy="\\{{ drive.drive_server }}\{{ drive.drive_share }}" aria-label="Copy share address">Copy</button></span>
+    </div>
+    <div class="conn-meta-item">
+      <span class="conn-meta-label">Active devices</span>
+      <span><strong>{{ active_devices | length }}</strong> of {{ max_devices }}{% if connected_count %} · {{ connected_count }} connected now{% endif %}</span>
+    </div>
+    {% if recipient == person.subject %}
+    <div class="conn-meta-item">
+      <span class="conn-meta-label">Drive activity</span>
+      <a class="text-link" href="/drive/status">View recent file drops →</a>
+    </div>
+    {% endif %}
+  </div>
+  {% if file_server == 'unavailable' %}
+  <div class="notice">The file server is not reporting right now. New device logins and revocations will stay pending until it reconnects.</div>
+  {% elif file_server == 'lagging' %}
+  <div class="notice">The file server is still applying recent account changes. Refresh in a moment if a device change shows as pending.</div>
+  {% endif %}
+</section>
+
+{% if pending_revocations %}
+<section class="panel conn-pending-panel" aria-label="Pending revocations">
+  <h2>Pending revocations ({{ pending_revocations | length }})</h2>
+  <p class="help">These revocations are waiting for file-server confirmation. Existing connections may remain until confirmed.</p>
+  <div class="device-list">
+    {% for device in pending_revocations %}
+    <div class="device-row">
+      <div class="device-main">
+        <div class="device-head">
+          <h3>{{ device.name }}</h3>
+          <span class="pill pill-warning"><span class="status-dot" aria-hidden="true"></span>Revocation pending</span>
+        </div>
+        <p class="help">SMB login <code>{{ device.account }}</code> · Added <time datetime="{{ device.created }}" title="{{ device.created[:19] | replace('T', ' ') }} UTC" data-relative>{{ device.created[:10] }}</time></p>
+      </div>
+      <div class="device-actions">
+        <form class="manage-form device-form" data-endpoint="/ui/api/devices/{{ device.id }}/revoke" data-pending-message="Device revocation is pending file-server confirmation. Existing connections may remain. Refresh status or retry revocation to finish." data-confirm-title="Retry revocation of {{ device.name }}?" data-confirm="Ask the file server again to stop existing connections and remove {{ device.name }}." data-confirm-apply="Retry revocation">
+          <button class="button danger" type="submit" aria-label="Retry revocation of {{ device.name }}">Retry revocation</button>
+        </form>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+<section class="panel conn-devices">
+  <h2>Active devices{% if active_devices %} ({{ active_devices | length }}){% endif %}</h2>
+  {% if active_devices %}
+  <div class="device-list">
+    {% for device in active_devices %}
+    <div class="device-row">
+      <div class="device-main">
+        <div class="device-head">
+          <h3>{{ device.name }}</h3>
+          {% if device.pending %}
+          <span class="pill pill-warning"><span class="status-dot" aria-hidden="true"></span>Pending confirmation</span>
+          {% elif device.connected %}
+          <span class="pill pill-success"><span class="status-dot" aria-hidden="true"></span>Connected</span>
+          {% else %}
+          <span class="pill"><span class="status-dot" aria-hidden="true"></span>Not connected</span>
+          {% endif %}
+        </div>
+        <p class="help">
+          {% if device.last_seen %}Last active <time datetime="{{ device.last_seen }}" title="{{ device.last_seen[:19] | replace('T', ' ') }} UTC" data-relative>{{ device.last_seen[:16] | replace('T', ' ') }} UTC</time>{% elif device.connected %}Active now{% else %}Never connected{% endif %} · Added <time datetime="{{ device.created }}" title="{{ device.created[:19] | replace('T', ' ') }} UTC" data-relative>{{ device.created[:10] }}</time> · SMB login <code>{{ device.account }}</code>
+        </p>
+        {% if device.pending %}
+        <div class="notice">This device is waiting for file-server confirmation before it can sign in.</div>
+        {% endif %}
+      </div>
+      <div class="device-actions">
+        <form class="manage-form device-form" data-endpoint="/ui/api/devices/{{ device.id }}/revoke" data-pending-message="Device revocation is pending file-server confirmation. Existing connections may remain. Refresh status or retry revocation to finish." data-confirm-title="Revoke {{ device.name }}?" data-confirm="Existing drive connections from {{ device.name }} will be stopped by the file server." data-confirm-apply="Revoke device">
+          <button class="button danger" type="submit" aria-label="Revoke {{ device.name }}">Revoke</button>
+        </form>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="muted">No active drive devices yet. Connect a Windows PC or create manual credentials below.</p>
+  {% endif %}
+</section>
+
+{% if recipient == person.subject %}
+<section class="panel">
+  <h2>Add a device</h2>
+  <p>On Windows, use the guided helper to sign in and map your drive automatically—no installation or administrator access needed. If your drive already works, keep using it.</p>
+  <p class="member-controls">
+    <a class="button primary" href="/drive/windows?format=page">Connect Windows PC</a>
+    <a class="button subtle" href="/drive/windows?format=page&amp;action=disconnect">Disconnect a Windows PC</a>
+  </p>
+  <details class="conn-manual">
+    <summary>Connect macOS, Linux, or manually</summary>
+    <p class="help">Create a dedicated SMB username and password for a non-Windows device or manual setup. The password is shown once after file-server confirmation—save it in your computer's credential manager. If it is lost, revoke the device and create a replacement.</p>
+    <form class="manage-form" data-endpoint="/ui/api/devices" data-registration="device">
+      <label for="device-name">Device name</label>
+      <input id="device-name" name="name" maxlength="64" placeholder="e.g. MacBook Pro or Linux workstation" required>
+      <button class="button primary" type="submit">Create device credentials</button>
+    </form>
+  </details>
+</section>
+{% endif %}
+
+{% if revoked_devices %}
+<details class="panel">
+  <summary>Revoked devices ({{ revoked_devices | length }})</summary>
+  <p class="help">Revoked devices have no file-server access. Kept as an audit record; account numbers are never reused.</p>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead><tr><th>Device</th><th>SMB login</th><th>Created</th><th>Status</th></tr></thead>
+      <tbody>
+        {% for device in revoked_devices %}
+        <tr>
+          <td>{{ device.name }}</td>
+          <td><code>{{ device.account }}</code></td>
+          <td><time datetime="{{ device.created }}" title="{{ device.created[:19] | replace('T', ' ') }} UTC">{{ device.created[:19] | replace('T', ' ') }} UTC</time></td>
+          <td><span class="pill">Revoked</span></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</details>
+{% endif %}
+
+{% else %}
+{% if not dav_enabled %}
+<section class="panel">
+  <h2>Network drive unavailable</h2>
+  <p>This installation has no network drive configured. Use the web interface or connect an authorized MCP client below.</p>
+</section>
+{% endif %}
+{% endif %}
+
+<section class="panel">
+  <h2>AI apps &amp; MCP</h2>
+  <p>Connect an authorized MCP client (such as Claude or ChatGPT) using this server endpoint. Each person's current wiki grants apply.</p>
+  <div class="conn-meta">
+    <div class="conn-meta-item">
+      <span class="conn-meta-label">MCP endpoint</span>
+      <span class="conn-copy-row"><code>{{ origin }}/mcp</code><button type="button" class="button subtle btn-xs" data-copy="{{ origin }}/mcp" aria-label="Copy MCP endpoint">Copy</button></span>
+    </div>
+    <div class="conn-meta-item">
+      <span class="conn-meta-label">Connected apps &amp; services</span>
+      <a class="text-link" href="/agents">Review Wiki access →</a>
+    </div>
+  </div>
+  <p class="help">Revoking a drive device does not revoke an MCP or identity-provider session. Use Sign out above for this browser; immediate account offboarding belongs in {% if instance_owner %}<a href="/administration">Administration</a>{% else %}Administration{% endif %}.</p>
+</section>
 {% endblock %}

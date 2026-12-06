@@ -5,26 +5,30 @@ provides a web interface, authenticated API, MCP tools, ingestion jobs and the `
 Original documents and accepted pages live in private Git repositories. Search is
 rebuildable. Ordinary ingests save automatically with source references and history.
 
-The configured owner creates new wikis and can share each one explicitly with other
-signed-in people. Authentication uses an external OAuth provider; the deployment
-supplies the owner's immutable subject identifier. New identities see no wikis.
+Every active signed-in person can create private wikis they own. The configured
+instance operator can also create a wiki for another person. Each wiki has its
+own human owner and explicit shares; creating one for
+someone else grants the operator no content access. Authentication uses an
+external OAuth provider with immutable subject identifiers. New identities see
+no wikis.
 Migration of existing knowledge is a separate step.
+
+New wikis start with a clean index and citation instructions. Open the overview
+to upload the first source or paste text; the same recoverable ingestion pipeline
+preserves originals and shows the job's outcome. Optional examples stay in Help.
 
 ## Start here
 
 - [Self-hosting](docs/self-hosting.md): a standalone Compose example with Forgejo
   17, Pocket ID and a restricted model worker.
 - [Clients](docs/clients.md): CLI, local MCP, hosted Claude/ChatGPT and agents.
+- [Desktop sync](docs/dav-spike.md): OpenCloud Desktop over HTTPS (Spaces + WebDAV).
 - [Web interface](docs/web-ui.md): browser sign-in, named sharing, roles and access activity;
   launch from Pocket ID's My Apps dashboard.
-- [Network drive](docs/drive.md): one drive per person with exactly the wikis they
-  may read and editable pages where they may write, over SMB on a LAN or private route.
-  Windows connects with one PowerShell line and nothing to install.
+- [Network drive](docs/drive.md): legacy LAN-only SMB drive per person.
 - [Model worker](docs/ingest-runner.md): bring a compatible model endpoint or use
   an existing trusted sandbox.
 - [Operations](docs/operations.md): consistent backup, populated restore and upgrades.
-- [Roadmap and remaining work](docs/roadmap.md): implemented capabilities, rollout
-  acceptance and the boundary between knowledge and application state.
 - [Security](SECURITY.md) and [contributing](CONTRIBUTING.md).
 
 The bundled worker returns source-backed file edits without executing model
@@ -44,6 +48,8 @@ flowchart LR
 
 Python 3.12+, Git and Git LFS are required. Run `make check`. Integration tests use
 temporary repositories and a fake sandbox; they never contact a production wiki.
+Use `python -m wiki_hub.capacity` to measure an explicitly supplied
+synthetic retrieval workload; it does not establish live operating capacity.
 
 ## Usage
 
@@ -106,8 +112,16 @@ allows retrieval and `wiki clone --read-only`. `contribute` also allows sources 
 be ingested automatically. `write` also allows writable Git copies and rollback.
 The wiki owner and its explicitly delegated admins manage shares and the wiki's
 copy policy. A wiki admin gets no access to other wikis or global user settings.
+The owner or a Manager can change a wiki's title with
+`wiki rename starter "New title" --expected-title "Starter wiki"`. By default,
+a matching `wiki/index.md` heading changes in an attributed content commit;
+`--no-update-index` changes only the catalog title. A stale expected title
+refuses the change. Wiki short names, repository paths and Drive folder names
+stay stable. Shared wikis display the owner's name alongside their title, and
+colliding labels receive further disambiguation from the server.
 Only the configured owner changes a person's copy setting. Every API/MCP operation checks the current
-grant; the local copy's Git account has the same repository permission in Forgejo.
+grant; human managed copies follow the current repository permission in Forgejo,
+while agent copies are always read-only.
 Removing a share stops subsequent API, Git and LFS access. Existing downloaded
 content and transfers already in progress cannot be recalled.
 
@@ -151,19 +165,37 @@ local edits. Local edits stay on the computer. Git stops when an update would
 overwrite them or when the local branch has diverged. Writable clones keep the
 normal commit/merge/push workflow and stop for unresolved conflicts.
 
-Wiki admins can run `wiki archive handbook` to keep a wiki readable while stopping
-content writes and Git pushes. Sources, history, grants and copy policies remain.
-Archived wikis disappear from the default catalog; use `wiki list --include-archived`
-or read a known wiki directly. `wiki reopen handbook` restores writing under its
-existing permissions. Agents cannot archive or reopen wikis.
+Wiki owners can run `wiki delete handbook` to move a wiki directly to sealed,
+30-day Trash. Use `wiki list --trash` to see exact purge deadlines and
+`wiki restore handbook` to restore the previous state in one action. In the web
+interface, Settings has **Delete wiki…** in its danger zone, and **Trash** has
+Restore and permanent deletion. Only permanent deletion requires the exact slug:
+`wiki purge handbook --confirm handbook`. Purge removes content and storage while
+permanently reserving the original slug and historical aliases; a new wiki needs
+a different name. See [Trash procedures](docs/clients.md#maintenance-ownership-and-trash).
+
+Wiki admins can run `wiki archive handbook` to seal a wiki's content from everyone,
+including its owner and agents. Pages, sources, history, jobs, search, Git copies
+and drive views become unavailable. Sources, history, grants and copy policies
+remain stored. People can use `wiki list --include-archived` to see metadata;
+agents never see archived wikis in the catalog. Managers retain metadata, access,
+settings and activity controls. `wiki reopen handbook` restores content access
+under current permissions. Agents cannot archive or reopen wikis.
 Admins can prepare read/contribute agent grants while archived, capped by the
-active owner's role. Archival continues to block ingestion until reopening.
+active owner's role. These grants do not expose content until reopening completes.
 
 Archiving interrupts queued and running ingests; reopening never retries them.
 A publication already in progress finishes before archive reports success.
-Incomplete backend updates remain pending and read-only across restarts; repeat
+Incomplete backend updates remain pending and sealed across restarts; repeat
 the operation to finish. Check `GET /api/wikis/handbook/archive` for status. Git
 may retain its previous access until the backend update completes.
+
+Reads already being returned may finish. Existing Git clones and downloaded files
+on devices cannot be recalled. Operators' storage and backups are outside this
+seal. Drive withdrawal preserves unpublished edits in application state.
+On server startup, existing archives are reconciled before requests are admitted:
+old managed Git credentials are revoked and drive views withdrawn. If this cannot
+finish, startup fails rather than advertising an archive whose copies remain live.
 
 Both transitions revoke managed Git credentials. Sync renews a writable copy's
 credential when its effective write permission changes. For a revoked credential
@@ -178,7 +210,7 @@ any copy fails. Add `--discover` to create missing eligible copies from your
 signed-in server first. Readers and contributors get read-only copies. Discovery
 preserves existing folders, skips wikis whose copy policy disallows it and never
 grants access. Without this flag, batch sync only updates existing copies.
-See [device sync](docs/clients.md#device-sync) for schedulers, exclusions and WSL.
+See [device sync](docs/clients.md#device-sync-git) for schedulers, exclusions and WSL.
 
 The configured owner can register a separate agent credential:
 
@@ -197,27 +229,49 @@ another runtime. The server stores only a hash of the revocable key. Keys remain
 valid until revoked; register a replacement to rotate one.
 
 Agents start with no wikis and need explicit `read` or `contribute` grants. They
-cannot receive write/admin access, create wikis, manage shares, obtain Git
+cannot receive write/admin access, create wikis, manage shares, obtain writable Git
 credentials or roll back content. Their effective access also requires their
 owner's current wiki grant. Revocation is checked by the API and on every MCP
 operation, including sessions already connected. An unfinished ingest cannot
 publish after its agent is revoked. A publication already underway is allowed
 to finish before revocation returns.
 
+Registered agents can obtain read-only managed Git copies of explicitly shared
+wikis. Both the owner's and wiki's local-copy settings must permit this. The
+agent configuration uses its own credential and backend Git account; it never
+borrows the owner's OAuth or Git token. `wiki clone` and `wiki sync` with an agent
+configuration always read without committing or publishing local edits, including
+when its wiki grant permits ingestion. Owner access/policy changes, agent unsharing
+and revocation revoke existing agent Git tokens before reporting success. A fresh
+clone or `wiki sync --refresh-credential` can obtain a replacement when current
+access permits it. A rejected sync preserves local files; cached content cannot
+be recalled. Agents do not receive network-drive access.
+
+Writers can submit instruction-only maintenance through `wiki_maintain` or the
+[maintenance API](docs/clients.md#maintenance-ownership-and-trash), without attaching
+another source. An explicitly granted agent also needs its owner's current write
+access. A `maintenance-v1` worker preserves originals and references while
+organizing accepted pages under the same citation and publication checks.
+Human Managers can also [backfill missing reference text](docs/clients.md#maintenance-ownership-and-trash)
+through the same maintenance path, with per-file publication and failure reports.
+Conditional `wiki_undo_ingest` undoes only the caller's eligible latest completed
+job; an uncertain reply must be inspected rather than automatically replayed.
+
 An existing Pocket ID workload can instead use
 `wiki agent add source-filer --workload-client source-filer`. It starts with no
 wikis and uses the same explicit grants and owner ceiling, without another local
-secret. See [workload enrollment](docs/clients.md#pocket-id-workloads) for native
+secret. See [workload enrollment](docs/clients.md#users-scoped-agents-and-pocket-id-workloads) for native
 OAuth setup, identity binding, diagnostics and revocation.
 
 ## Operations
 
 The server requires `WIKI_PUBLIC_URL`, `OIDC_ISSUER`, `WIKI_OIDC_CLIENT_ID`,
 `WIKI_OWNER_SUBJECT`, `FORGEJO_URL`, `FORGEJO_PUBLIC_URL`, `FORGEJO_USERNAME`,
-`FORGEJO_PASSWORD` and `WIKI_INGEST_URL`. `OIDC_JWKS_URL` may point to the provider's
+`FORGEJO_PASSWORD`, `WIKI_INGEST_URL`, and `WIKI_EXTRACTION_URL`. `OIDC_JWKS_URL` may point to the provider's
 internal key endpoint; token issuer and audience checks still use the public URLs.
 `WIKI_STATE_DIR` and `WIKI_WORKSPACE_DIR` contain persistent state and working copies.
 Run one application worker. Ingests are serialized per wiki.
+Source parsing requires a separately capped [extraction service](docs/extraction-service.md).
 
 `/health` reports process availability; it does not prove provider access or model
 quality. After deployment, check login, Git/LFS, a real ingest, source-backed retrieval,

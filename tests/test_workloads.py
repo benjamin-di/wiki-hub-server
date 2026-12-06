@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import time
+from dataclasses import replace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -64,6 +65,11 @@ def test_real_workload_rest_and_mcp_have_only_explicit_grants(settings, service,
         assert [row["slug"] for row in client.get("/api/wikis", headers=other).json()] == ["private"]
         assert client.get("/api/wikis/handbook/pages", headers=other).status_code == 403
         assert client.post("/api/wikis/handbook/clone", headers=machine, json={}).status_code == 403
+        copied = client.post("/api/wikis/handbook/clone", headers=machine, json={"write": False})
+        assert copied.status_code == 200 and copied.json()["write"] is False
+        assert client.get("/api/wikis/handbook/copy-access", headers=machine).json() == {
+            "wiki": "handbook", "role": "read", "local_copies": True}
+        assert client.post("/api/wikis/private/clone", headers=machine, json={"write": False}).status_code == 403
         assert client.post("/api/agents/workloads", headers=machine,
                            json={"name": "Child", "client_id": "child"}).status_code == 403
         mcp_headers = {**machine, "Accept": "application/json, text/event-stream"}
@@ -176,6 +182,22 @@ async def test_workload_registration_rejects_invalid_identifiers(service, client
     assert await service.agents("owner") == []
 
 
+@pytest.mark.parametrize("owner", [
+    "", "agent:fixture", "client-worker", "storage:reserved", "invalid owner", "bad\x00value", "x" * 201, 12, [],
+])
+async def test_workload_registration_requires_a_human_owner_before_binding_the_client(service, owner):
+    with pytest.raises(ContentError):
+        await service.add_workload_agent("owner", "Reader", "source-filer", owner=owner)
+    assert not service.state.is_workload_client(service.settings.oidc_issuer, "source-filer")
+    with service.state.connect() as db:
+        assert db.execute("SELECT COUNT(*) FROM agents").fetchone()[0] == 0
+    # A rejected registration must not permanently consume this workload client.
+    created = await service.add_workload_agent("owner", "Reader", "source-filer", owner="person")
+    assert created["owner"] == "person"
+    actor = service.state.workload_agent(service.settings.oidc_issuer, "source-filer", "client-source-filer")
+    assert actor == created["id"]
+
+
 async def test_signed_claims_cannot_select_a_different_local_actor(service, identity):
     oidc, issue = identity
     agent = await service.add_workload_agent("owner", "Reader", "source-filer")
@@ -184,3 +206,10 @@ async def test_signed_claims_cannot_select_a_different_local_actor(service, iden
     assert principal_subject(await verifier.verify_token(raw)) == agent["id"]
     human = issue(changes={"wiki_subject": agent["id"]})
     assert principal_subject(await verifier.verify_token(human)) == "owner"
+
+
+async def test_workload_registration_rejects_dav_oidc_client_id(service):
+    service.settings = replace(service.settings, dav_oidc_client_id="wiki-dav")
+    with pytest.raises(ContentError, match="Human sign-in clients"):
+        await service.add_workload_agent("owner", "DAV client", "wiki-dav")
+    assert await service.agents("owner") == []

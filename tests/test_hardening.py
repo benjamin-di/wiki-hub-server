@@ -58,7 +58,7 @@ async def test_list_wikis_drops_a_wiki_revoked_while_describing(service, monkeyp
 
     def revoke_during(slug, deadline):
         result = describe(slug, deadline)
-        monkeypatch.setattr(service, "allowed", lambda *_args: (_ for _ in ()).throw(Denied("No access.")))
+        monkeypatch.setattr(service, "allowed", lambda *_args, **_kwargs: (_ for _ in ()).throw(Denied("No access.")))
         return result
 
     monkeypatch.setattr(service, "describe", revoke_during)

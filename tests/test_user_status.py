@@ -38,7 +38,7 @@ async def test_suspension_covers_owned_and_shared_wikis_without_losing_grants(se
     assert await service.user_status("owner", "reader", True) == {
         "subject": "reader", "suspended": True, "pending": False}
     assert {(a[1], a[2]) for a in revoked} == {("owned", "reader"), ("shared", "reader")}
-    assert members == [("owner", "shared", "reader", "none")]
+    assert members == [("storage", "owned", "reader", "none"), ("storage", "shared", "reader", "none")]
     assert service.state.role("reader", "shared") == "write"
     for wiki in ("owned", "shared"):
         with pytest.raises(Denied):

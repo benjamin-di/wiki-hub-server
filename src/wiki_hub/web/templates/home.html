@@ -1,29 +1,99 @@
 {% extends "base.html" %}
 {% block title %}My wikis · Wiki Hub{% endblock %}
 {% block content %}
-<div class="page-top"><div><div class="eyebrow">Your workspace</div><h1>My wikis</h1><p class="muted">Shared knowledge and the people who can use it.</p></div>{% if instance_owner %}<button class="button primary" id="create-open">+ Create wiki</button>{% endif %}</div>
+<div class="page-top">
+  <div>
+    <p class="eyebrow">Your workspace</p>
+    <h1>My wikis</h1>
+    <p class="muted">Shared knowledge and the people who can use it.</p>
+  </div>
+  <button class="button primary" id="create-open">+ Create wiki</button>
+</div>
+{% if starter_pending %}<p class="notice" role="status">Starter wiki setup is incomplete. Reload to resume setup. If a <a href="/creation-attempts">creation attempt</a> is listed, inspect it before creating another wiki; uncertain backend work is not retried.</p>{% endif %}
 <div id="message" class="status" role="status" aria-live="polite"></div>
+{% if show_desktop_banner %}
+<section class="desktop-banner" data-dismiss-key="wiki-desktop-banner-dismissed" aria-label="OpenCloud Desktop sync">
+  <div class="desktop-banner-copy">
+    <span class="pill pill-accent">New · Desktop sync</span>
+    <h2>Work with your wikis in Explorer or Finder</h2>
+    <p class="small">Install OpenCloud Desktop to read, edit pages, and drop files into <code>raw/</code> from anywhere over HTTPS—using your usual sign-in.</p>
+  </div>
+  <div class="desktop-banner-actions">
+    <a class="button primary" href="/desktop">Set up OpenCloud Desktop <span aria-hidden="true">→</span></a>
+    <button type="button" class="button subtle" data-dismiss-banner aria-label="Dismiss desktop sync banner">Dismiss</button>
+  </div>
+</section>
+{% endif %}
 {% if wikis %}
-<div class="toolbar"><label class="search-label" for="wiki-search">Find a wiki</label><input type="search" id="wiki-search" placeholder="Search your wikis…" autocomplete="off"><label class="checkbox"><input type="checkbox" id="show-archived"> Show archived</label></div>
+<div class="toolbar">
+  <label class="search-label" for="wiki-search">Find a wiki</label>
+  <input type="search" id="wiki-search" placeholder="Search your wikis…" autocomplete="off">
+  <label for="wiki-filter">Show</label>
+  <select id="wiki-filter">
+    <option value="all">All</option>
+    <option value="owned">Owned by me</option>
+    <option value="shared">Shared with me</option>
+  </select>
+  <label class="checkbox"><input type="checkbox" id="show-archived"> Show archived</label>
+</div>
 <section class="wiki-list" aria-label="Your wikis">
   {% for wiki in wikis %}
-  <article class="wiki-card" data-wiki-name="{{ wiki.title }}" data-archived="{{ 'true' if wiki.read_only else 'false' }}" {% if wiki.read_only %}hidden{% endif %}>
-    <div class="wiki-icon" aria-hidden="true">W</div><div class="wiki-info"><a class="wiki-title" href="/wikis/{{ wiki.slug }}">{{ wiki.title }}</a><p class="muted small">{{ wiki.slug }}{% if wiki.read_only %} · Content is read only{% endif %}</p></div>
-    <span class="pill">{{ 'Owner' if wiki.owner else labels[wiki.role] }}</span>{% if wiki.read_only %}<span class="pill">Archived</span>{% endif %}
+  <article class="wiki-card" data-wiki-name="{{ wiki.label }}" data-owned="{{ 'true' if wiki.is_owner else 'false' }}" data-archived="{{ 'true' if wiki.archived else 'false' }}" {% if wiki.archived %}hidden{% endif %}>
+    <div class="wiki-icon" aria-hidden="true">{{ wiki.label[:1] }}</div>
+    <div class="wiki-info">
+      <a class="wiki-title" href="/wikis/{{ wiki.slug }}">{{ wiki.label }}</a>
+      <p class="muted small">{{ wiki.slug }} · {{ 'Owned by you · shared with ' ~ wiki.shared_count if wiki.is_owner else 'Shared by ' ~ wiki.owner.name }}{% if wiki.archived %} · Content is sealed{% endif %}</p>
+    </div>
+    <span class="pill">{{ 'Owner' if wiki.is_owner else labels[wiki.role] }}</span>
+    {% if wiki.status != 'ready' %}<span class="pill {{ 'pill-warning' if wiki.status in ['initializing', 'importing', 'archiving', 'reopening'] else '' }}">{{ wiki.state_label }}</span>{% endif %}
     {% if wiki.manage %}<a class="button" href="/wikis/{{ wiki.slug }}/access">Share</a>{% else %}<a class="button subtle" href="/wikis/{{ wiki.slug }}">Open <span aria-hidden="true">→</span></a>{% endif %}
   </article>
   {% endfor %}
-</section><p id="wiki-no-match" class="empty muted" hidden>No wikis match your filters.</p>
-{% else %}<section class="empty"><h2>Your first shared wiki starts here.</h2><p class="muted">When someone grants you access, that wiki will appear here.</p>{% if instance_owner %}<p>Choose <strong>Create wiki</strong> to start a collection.</p>{% else %}<p class="help">Ask a wiki manager to add you using your name or account email.</p>{% endif %}</section>{% endif %}
-<details class="account-details"><summary>Your account details</summary><p class="help">For support with your Wiki Hub access.</p><dl><dt>Name</dt><dd>{{ person.name }}</dd><dt>Account subject</dt><dd><code>{{ person.subject }}</code></dd></dl></details>
-{% if instance_owner %}
-<dialog id="create-dialog" aria-labelledby="create-title"><form id="create-form">
-  <div class="dialog-top"><h2 id="create-title">Create a wiki</h2><button type="button" class="button subtle close-dialog" aria-label="Close create wiki dialog">✕</button></div>
-  <p class="muted">Start with a clean collection. Only you have access until you share it.</p>
-  <label for="wiki-title">Wiki title</label><input id="wiki-title" required maxlength="200" placeholder="Team handbook" autofocus>
-  <label for="wiki-purpose">Purpose <span class="muted">(optional)</span></label><textarea id="wiki-purpose" maxlength="1000" rows="3" placeholder="What would you like to keep here?"></textarea>
-  <details id="create-advanced"><summary>Advanced</summary><label for="wiki-slug">Short name</label><input id="wiki-slug" required maxlength="63" pattern="[a-z][a-z0-9\-]*" placeholder="team-handbook"><p class="help">Generated from the title. Used in links and connections; it cannot be changed later.</p></details>
-  <div id="create-error" class="status" role="alert"></div><div class="dialog-actions"><button type="button" class="button close-dialog">Cancel</button><button class="button primary" type="submit">Create wiki</button></div>
-</form></dialog>
+</section>
+<section id="wiki-all-archived" class="empty" hidden>
+  <h2>All your wikis are archived.</h2>
+  <p class="muted">Their content is sealed until a Manager reopens them.</p>
+  <button type="button" class="button" id="show-archived-action">Show archived</button>
+</section>
+<p id="wiki-no-match" class="empty muted" hidden>No wikis match your filters.</p>
+{% else %}
+<section class="empty">
+  <h2>Your first wiki starts here.</h2>
+  <p>Choose <strong>Create wiki</strong> to start a private collection.</p>
+  <p class="muted">Wikis shared with you will also appear here.</p>
+</section>
 {% endif %}
+<details class="account-details">
+  <summary>Your account details</summary>
+  <p class="help">For support with your Wiki Hub access.</p>
+  <dl class="facts">
+    <dt>Name</dt><dd>{{ person.name }}</dd>
+    <dt>Account subject</dt><dd><code>{{ person.subject }}</code></dd>
+  </dl>
+</details>
+<dialog id="create-dialog" aria-labelledby="create-title">
+  <form id="create-form">
+    <div class="dialog-top">
+      <h2 id="create-title">Create a wiki</h2>
+      <button type="button" class="button subtle close-dialog" aria-label="Close create wiki dialog">✕</button>
+    </div>
+    <p class="muted">Start with a clean collection. Only you have access until you share it.</p>
+    <label for="wiki-title">Wiki title</label>
+    <input id="wiki-title" required maxlength="200" placeholder="Team handbook" autofocus>
+    <label for="wiki-purpose">Purpose <span class="muted">(optional)</span></label>
+    <textarea id="wiki-purpose" maxlength="1000" rows="3" placeholder="What would you like to keep here?"></textarea>
+    <details id="create-advanced">
+      <summary>Advanced</summary>
+      <label for="wiki-slug">Short name</label>
+      <input id="wiki-slug" required maxlength="63" pattern="[a-z][a-z0-9\-]*" placeholder="team-handbook">
+      <p class="help">Generated from the title. Used in links and connections; it cannot be changed later.</p>
+    </details>
+    <button type="button" class="button" id="slug-suggestion" hidden></button>
+    <div id="create-error" class="status" role="alert"></div>
+    <div class="dialog-actions">
+      <button type="button" class="button close-dialog">Cancel</button>
+      <button class="button primary" type="submit">Create wiki</button>
+    </div>
+  </form>
+</dialog>
 {% endblock %}

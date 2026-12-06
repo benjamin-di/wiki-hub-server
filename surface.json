@@ -1,0 +1,2596 @@
+{
+  "cli": [
+    {
+      "name": "wiki",
+      "schema": {
+        "properties": {
+          "--server": {
+            "action": "_StoreAction",
+            "aliases": [
+              "--server"
+            ],
+            "default": null,
+            "description": "wiki-hub URL (or WIKI_SERVER_URL)",
+            "nargs": null,
+            "type": "string"
+          },
+          "--version": {
+            "action": "_VersionAction",
+            "aliases": [
+              "--version"
+            ],
+            "description": "show program's version number and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "subcommand_required": true
+    },
+    {
+      "name": "wiki access",
+      "schema": {
+        "properties": {
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "wiki": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "nargs": null,
+            "position": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "wiki"
+        ],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki agent",
+      "schema": {
+        "properties": {
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "subcommand_required": true
+    },
+    {
+      "name": "wiki agent add",
+      "schema": {
+        "properties": {
+          "--directory": {
+            "action": "_StoreAction",
+            "aliases": [
+              "--directory"
+            ],
+            "default": null,
+            "description": "New private configuration directory for this agent",
+            "nargs": null,
+            "type": "string"
+          },
+          "--owner": {
+            "action": "_StoreAction",
+            "aliases": [
+              "--owner"
+            ],
+            "default": null,
+            "description": "Owner identity subject for a workload agent",
+            "nargs": null,
+            "type": "string"
+          },
+          "--workload-client": {
+            "action": "_StoreAction",
+            "aliases": [
+              "--workload-client"
+            ],
+            "default": null,
+            "description": "Bind an existing Pocket ID workload; issues no local key",
+            "nargs": null,
+            "type": "string"
+          },
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "name": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "nargs": null,
+            "position": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki agent list",
+      "schema": {
+        "properties": {
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki agent revoke",
+      "schema": {
+        "properties": {
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "id": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "nargs": null,
+            "position": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki archive",
+      "schema": {
+        "properties": {
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "wiki": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "nargs": null,
+            "position": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "wiki"
+        ],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki clone",
+      "schema": {
+        "properties": {
+          "--read-only": {
+            "action": "_StoreTrueAction",
+            "aliases": [
+              "--read-only"
+            ],
+            "default": false,
+            "description": "Request a read-only repository credential",
+            "nargs": 0,
+            "type": "boolean"
+          },
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "directory": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "nargs": null,
+            "position": 1,
+            "type": "string"
+          },
+          "wiki": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "nargs": null,
+            "position": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "directory",
+          "wiki"
+        ],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki contribute",
+      "schema": {
+        "properties": {
+          "--instructions": {
+            "action": "_StoreAction",
+            "aliases": [
+              "--instructions"
+            ],
+            "default": "",
+            "nargs": null,
+            "type": "string"
+          },
+          "--submission-id": {
+            "action": "_StoreAction",
+            "aliases": [
+              "--submission-id"
+            ],
+            "default": null,
+            "description": "Reuse returns the retained job after a lost reply; rerun an interrupted ingest with a new ID",
+            "nargs": null,
+            "type": "string"
+          },
+          "--to": {
+            "action": "_StoreAction",
+            "aliases": [
+              "--to"
+            ],
+            "default": null,
+            "description": "File into an exact folder below raw/ instead of automatic filing.",
+            "nargs": null,
+            "type": "string"
+          },
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "source": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "nargs": null,
+            "position": 1,
+            "type": "string"
+          },
+          "wiki": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "nargs": null,
+            "position": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "wiki"
+        ],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki create",
+      "schema": {
+        "properties": {
+          "--owner": {
+            "action": "_StoreAction",
+            "aliases": [
+              "--owner"
+            ],
+            "default": null,
+            "description": "Exact wiki owner's human subject; operator receives no implicit share",
+            "nargs": null,
+            "type": "string"
+          },
+          "--title": {
+            "action": "_StoreAction",
+            "aliases": [
+              "--title"
+            ],
+            "default": null,
+            "nargs": null,
+            "type": "string"
+          },
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "slug": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "nargs": null,
+            "position": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug"
+        ],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki creation-attempt",
+      "schema": {
+        "properties": {
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "subcommand_required": true
+    },
+    {
+      "name": "wiki creation-attempt inspect",
+      "schema": {
+        "properties": {
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "wiki": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "description": "Exact canonical creation name",
+            "nargs": null,
+            "position": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "wiki"
+        ],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki creation-attempt list",
+      "schema": {
+        "properties": {
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki creation-attempt retire",
+      "schema": {
+        "properties": {
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "wiki": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "description": "Exact canonical creation name",
+            "nargs": null,
+            "position": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "wiki"
+        ],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki delete",
+      "schema": {
+        "properties": {
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "wiki": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "nargs": null,
+            "position": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "wiki"
+        ],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki docs",
+      "schema": {
+        "properties": {
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "subcommand_required": true
+    },
+    {
+      "name": "wiki docs get",
+      "schema": {
+        "properties": {
+          "--output": {
+            "action": "_StoreAction",
+            "aliases": [
+              "--output"
+            ],
+            "default": null,
+            "nargs": null,
+            "type": "string"
+          },
+          "--revision": {
+            "action": "_StoreAction",
+            "aliases": [
+              "--revision"
+            ],
+            "default": null,
+            "description": "Download the source bytes at this accepted commit",
+            "nargs": null,
+            "type": "string"
+          },
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "path": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "description": "Source path under raw/, as cited by the wiki",
+            "nargs": null,
+            "position": 1,
+            "type": "string"
+          },
+          "wiki": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "nargs": null,
+            "position": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "--output",
+          "path",
+          "wiki"
+        ],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki drive",
+      "schema": {
+        "properties": {
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "subcommand_required": true
+    },
+    {
+      "name": "wiki drive connect",
+      "schema": {
+        "properties": {
+          "--label": {
+            "action": "_StoreAction",
+            "aliases": [
+              "--label"
+            ],
+            "default": "Wiki",
+            "description": "Explorer label on Windows",
+            "nargs": null,
+            "type": "string"
+          },
+          "--letter": {
+            "action": "_StoreAction",
+            "aliases": [
+              "--letter"
+            ],
+            "default": null,
+            "description": "Drive letter on Windows (default: W: or the next free letter)",
+            "nargs": null,
+            "type": "string"
+          },
+          "--name": {
+            "action": "_StoreAction",
+            "aliases": [
+              "--name"
+            ],
+            "default": null,
+            "description": "Device name shown to you and the owner",
+            "nargs": null,
+            "type": "string"
+          },
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki drive devices",
+      "schema": {
+        "properties": {
+          "--subject": {
+            "action": "_StoreAction",
+            "aliases": [
+              "--subject"
+            ],
+            "default": null,
+            "description": "Another person's subject (configured owner only)",
+            "nargs": null,
+            "type": "string"
+          },
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki drive disconnect",
+      "schema": {
+        "properties": {
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki drive ingest-now",
+      "schema": {
+        "properties": {
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "path": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "description": "Drive path or selector from wiki drive status",
+            "nargs": null,
+            "position": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki drive revoke",
+      "schema": {
+        "properties": {
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "id": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "nargs": null,
+            "position": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki drive status",
+      "schema": {
+        "properties": {
+          "--all": {
+            "action": "_StoreTrueAction",
+            "aliases": [
+              "--all"
+            ],
+            "default": false,
+            "description": "Include revoked devices",
+            "nargs": 0,
+            "type": "boolean"
+          },
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki jobs",
+      "schema": {
+        "properties": {
+          "--before": {
+            "action": "_StoreAction",
+            "aliases": [
+              "--before"
+            ],
+            "default": null,
+            "description": "Pagination cursor from next_before",
+            "nargs": null,
+            "type": "string"
+          },
+          "--limit": {
+            "action": "_StoreAction",
+            "aliases": [
+              "--limit"
+            ],
+            "default": 50,
+            "nargs": null,
+            "type": "integer"
+          },
+          "--status": {
+            "action": "_StoreAction",
+            "aliases": [
+              "--status"
+            ],
+            "default": null,
+            "enum": [
+              "queued",
+              "running",
+              "publishing",
+              "uncertain",
+              "completed",
+              "failed",
+              "interrupted"
+            ],
+            "nargs": null,
+            "type": "string"
+          },
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "wiki": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "nargs": null,
+            "position": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "wiki"
+        ],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki list",
+      "schema": {
+        "properties": {
+          "--include-archived": {
+            "action": "_StoreTrueAction",
+            "aliases": [
+              "--include-archived"
+            ],
+            "default": false,
+            "nargs": 0,
+            "type": "boolean"
+          },
+          "--trash": {
+            "action": "_StoreTrueAction",
+            "aliases": [
+              "--trash"
+            ],
+            "default": false,
+            "description": "List only Trash, including exact purge deadlines",
+            "nargs": 0,
+            "type": "boolean"
+          },
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki log",
+      "schema": {
+        "properties": {
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "wiki": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "nargs": null,
+            "position": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "wiki"
+        ],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki login",
+      "schema": {
+        "properties": {
+          "--no-browser": {
+            "action": "_StoreTrueAction",
+            "aliases": [
+              "--no-browser"
+            ],
+            "default": false,
+            "nargs": 0,
+            "type": "boolean"
+          },
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki mcp",
+      "schema": {
+        "properties": {
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki purge",
+      "schema": {
+        "properties": {
+          "--confirm": {
+            "action": "_StoreAction",
+            "aliases": [
+              "--confirm"
+            ],
+            "default": null,
+            "description": "Repeat the exact wiki slug; all content is lost",
+            "nargs": null,
+            "type": "string"
+          },
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "wiki": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "nargs": null,
+            "position": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "--confirm",
+          "wiki"
+        ],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki read",
+      "schema": {
+        "properties": {
+          "--revision": {
+            "action": "_StoreAction",
+            "aliases": [
+              "--revision"
+            ],
+            "default": null,
+            "description": "Full accepted commit hash returned by search",
+            "nargs": null,
+            "type": "string"
+          },
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "path": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "nargs": null,
+            "position": 1,
+            "type": "string"
+          },
+          "wiki": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "nargs": null,
+            "position": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "wiki"
+        ],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki refile",
+      "schema": {
+        "properties": {
+          "--json": {
+            "action": "_StoreTrueAction",
+            "aliases": [
+              "--json"
+            ],
+            "default": false,
+            "description": "Print the queued job as JSON",
+            "nargs": 0,
+            "type": "boolean"
+          },
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "destination": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "description": "Unused destination path within raw/",
+            "nargs": null,
+            "position": 2,
+            "type": "string"
+          },
+          "source": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "description": "Exact source path within raw/",
+            "nargs": null,
+            "position": 1,
+            "type": "string"
+          },
+          "wiki": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "nargs": null,
+            "position": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "destination",
+          "source",
+          "wiki"
+        ],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki rename",
+      "schema": {
+        "properties": {
+          "--expected-title": {
+            "action": "_StoreAction",
+            "aliases": [
+              "--expected-title"
+            ],
+            "default": null,
+            "description": "Current title, used to reject concurrent changes",
+            "nargs": null,
+            "type": "string"
+          },
+          "--no-update-index": {
+            "action": "_StoreTrueAction",
+            "aliases": [
+              "--no-update-index"
+            ],
+            "default": false,
+            "description": "Leave the index heading unchanged",
+            "nargs": 0,
+            "type": "boolean"
+          },
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "title": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "nargs": null,
+            "position": 1,
+            "type": "string"
+          },
+          "wiki": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "nargs": null,
+            "position": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "--expected-title",
+          "title",
+          "wiki"
+        ],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki reopen",
+      "schema": {
+        "properties": {
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "wiki": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "nargs": null,
+            "position": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "wiki"
+        ],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki restore",
+      "schema": {
+        "properties": {
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "wiki": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "nargs": null,
+            "position": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "wiki"
+        ],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki rollback",
+      "schema": {
+        "properties": {
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "revision": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "nargs": null,
+            "position": 1,
+            "type": "string"
+          },
+          "wiki": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "nargs": null,
+            "position": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "wiki"
+        ],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki search",
+      "schema": {
+        "properties": {
+          "--limit": {
+            "action": "_StoreAction",
+            "aliases": [
+              "--limit"
+            ],
+            "default": 10,
+            "nargs": null,
+            "type": "integer"
+          },
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "query": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "nargs": null,
+            "position": 1,
+            "type": "string"
+          },
+          "wiki": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "nargs": null,
+            "position": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "query",
+          "wiki"
+        ],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki session",
+      "schema": {
+        "properties": {
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "subcommand_required": true
+    },
+    {
+      "name": "wiki session cancel",
+      "schema": {
+        "properties": {
+          "--request-id": {
+            "action": "_StoreAction",
+            "aliases": [
+              "--request-id"
+            ],
+            "default": null,
+            "description": "32 lowercase hex digits; preserve across recovery",
+            "nargs": null,
+            "type": "string"
+          },
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "conversation": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "description": "Conversation ID",
+            "nargs": null,
+            "position": 1,
+            "type": "string"
+          },
+          "id": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "description": "Hosted session ID",
+            "nargs": null,
+            "position": 0,
+            "type": "string"
+          },
+          "turn": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "nargs": null,
+            "position": 2,
+            "type": "string"
+          }
+        },
+        "required": [
+          "--request-id",
+          "conversation",
+          "id",
+          "turn"
+        ],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki session conversation",
+      "schema": {
+        "properties": {
+          "--new": {
+            "action": "_StoreTrueAction",
+            "aliases": [
+              "--new"
+            ],
+            "default": false,
+            "description": "Explicitly start an empty conversation",
+            "nargs": 0,
+            "type": "boolean"
+          },
+          "--request-id": {
+            "action": "_StoreAction",
+            "aliases": [
+              "--request-id"
+            ],
+            "default": null,
+            "description": "32 lowercase hex digits; preserve across recovery",
+            "nargs": null,
+            "type": "string"
+          },
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "id": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "description": "Hosted session ID",
+            "nargs": null,
+            "position": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "--request-id",
+          "id"
+        ],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki session events",
+      "schema": {
+        "properties": {
+          "--after": {
+            "action": "_StoreAction",
+            "aliases": [
+              "--after"
+            ],
+            "default": 0,
+            "nargs": null,
+            "type": "integer"
+          },
+          "--request-id": {
+            "action": "_StoreAction",
+            "aliases": [
+              "--request-id"
+            ],
+            "default": null,
+            "description": "32 lowercase hex digits; preserve across recovery",
+            "nargs": null,
+            "type": "string"
+          },
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "conversation": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "description": "Conversation ID",
+            "nargs": null,
+            "position": 1,
+            "type": "string"
+          },
+          "id": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "description": "Hosted session ID",
+            "nargs": null,
+            "position": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "--request-id",
+          "conversation",
+          "id"
+        ],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki session list",
+      "schema": {
+        "properties": {
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki session open",
+      "schema": {
+        "properties": {
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "wiki": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "nargs": null,
+            "position": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "wiki"
+        ],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki session resume",
+      "schema": {
+        "properties": {
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "id": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "description": "Session ID from wiki session list",
+            "nargs": null,
+            "position": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki session status",
+      "schema": {
+        "properties": {
+          "--request-id": {
+            "action": "_StoreAction",
+            "aliases": [
+              "--request-id"
+            ],
+            "default": null,
+            "description": "32 lowercase hex digits; preserve across recovery",
+            "nargs": null,
+            "type": "string"
+          },
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "conversation": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "description": "Conversation ID",
+            "nargs": null,
+            "position": 1,
+            "type": "string"
+          },
+          "id": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "description": "Hosted session ID",
+            "nargs": null,
+            "position": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "--request-id",
+          "conversation",
+          "id"
+        ],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki session stop",
+      "schema": {
+        "properties": {
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "id": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "description": "Session ID from wiki session list",
+            "nargs": null,
+            "position": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki session submit",
+      "schema": {
+        "properties": {
+          "--request-id": {
+            "action": "_StoreAction",
+            "aliases": [
+              "--request-id"
+            ],
+            "default": null,
+            "description": "32 lowercase hex digits; preserve across recovery",
+            "nargs": null,
+            "type": "string"
+          },
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "conversation": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "description": "Conversation ID",
+            "nargs": null,
+            "position": 1,
+            "type": "string"
+          },
+          "id": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "description": "Hosted session ID",
+            "nargs": null,
+            "position": 0,
+            "type": "string"
+          },
+          "prompt": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "nargs": null,
+            "position": 2,
+            "type": "string"
+          }
+        },
+        "required": [
+          "--request-id",
+          "conversation",
+          "id",
+          "prompt"
+        ],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki settings",
+      "schema": {
+        "properties": {
+          "--local-copies": {
+            "action": "_StoreAction",
+            "aliases": [
+              "--local-copies"
+            ],
+            "default": null,
+            "enum": [
+              "allow",
+              "deny"
+            ],
+            "nargs": null,
+            "type": "string"
+          },
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "wiki": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "nargs": null,
+            "position": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "wiki"
+        ],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki share",
+      "schema": {
+        "properties": {
+          "--role": {
+            "action": "_StoreAction",
+            "aliases": [
+              "--role"
+            ],
+            "default": "read",
+            "enum": [
+              "read",
+              "contribute",
+              "write",
+              "admin"
+            ],
+            "nargs": null,
+            "type": "string"
+          },
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "subject": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "description": "Exact subject from the recipient's wiki whoami",
+            "nargs": null,
+            "position": 1,
+            "type": "string"
+          },
+          "wiki": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "nargs": null,
+            "position": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject",
+          "wiki"
+        ],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki short-name",
+      "schema": {
+        "properties": {
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "subcommand_required": true
+    },
+    {
+      "name": "wiki short-name get",
+      "schema": {
+        "properties": {
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "wiki": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "nargs": null,
+            "position": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "wiki"
+        ],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki short-name set",
+      "schema": {
+        "properties": {
+          "--expected-name-version": {
+            "action": "_StoreAction",
+            "aliases": [
+              "--expected-name-version"
+            ],
+            "default": null,
+            "nargs": null,
+            "type": "integer"
+          },
+          "--expected-short-name": {
+            "action": "_StoreAction",
+            "aliases": [
+              "--expected-short-name"
+            ],
+            "default": null,
+            "nargs": null,
+            "type": "string"
+          },
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "short_name": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "nargs": null,
+            "position": 1,
+            "type": "string"
+          },
+          "wiki": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "nargs": null,
+            "position": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "--expected-name-version",
+          "--expected-short-name",
+          "short_name",
+          "wiki"
+        ],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki status",
+      "schema": {
+        "properties": {
+          "--json": {
+            "action": "_StoreTrueAction",
+            "aliases": [
+              "--json"
+            ],
+            "default": false,
+            "description": "Print the final or last observed job as JSON (default)",
+            "nargs": 0,
+            "type": "boolean"
+          },
+          "--timeout": {
+            "action": "_StoreAction",
+            "aliases": [
+              "--timeout"
+            ],
+            "default": null,
+            "description": "Maximum seconds to wait (requires --wait)",
+            "nargs": null,
+            "type": "integer"
+          },
+          "--wait": {
+            "action": "_StoreTrueAction",
+            "aliases": [
+              "--wait"
+            ],
+            "default": false,
+            "description": "Poll until terminal or uncertain",
+            "nargs": 0,
+            "type": "boolean"
+          },
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "job": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "nargs": null,
+            "position": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "job"
+        ],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki sync",
+      "schema": {
+        "properties": {
+          "--all": {
+            "action": "_StoreTrueAction",
+            "aliases": [
+              "--all"
+            ],
+            "default": false,
+            "description": "Sync managed copies directly inside --root",
+            "nargs": 0,
+            "type": "boolean"
+          },
+          "--discover": {
+            "action": "_StoreTrueAction",
+            "aliases": [
+              "--discover"
+            ],
+            "default": false,
+            "description": "Also create missing eligible copies from the signed-in server",
+            "nargs": 0,
+            "type": "boolean"
+          },
+          "--json": {
+            "action": "_StoreTrueAction",
+            "aliases": [
+              "--json"
+            ],
+            "default": false,
+            "description": "Print structured copy results and submissions",
+            "nargs": 0,
+            "type": "boolean"
+          },
+          "--quiet": {
+            "action": "_StoreAction",
+            "aliases": [
+              "--quiet"
+            ],
+            "default": null,
+            "description": "Seconds a raw/ drop must be stable (default: wikihub.quietSeconds or 20)",
+            "nargs": null,
+            "type": "integer"
+          },
+          "--refresh-credential": {
+            "action": "_StoreTrueAction",
+            "aliases": [
+              "--refresh-credential"
+            ],
+            "default": false,
+            "description": "Replace a single copy's revoked Git credential without changing local files",
+            "nargs": 0,
+            "type": "boolean"
+          },
+          "--root": {
+            "action": "_StoreAction",
+            "aliases": [
+              "--root"
+            ],
+            "default": null,
+            "description": "Folder containing existing managed copies",
+            "nargs": null,
+            "type": "string"
+          },
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "directory": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "nargs": "?",
+            "position": 0,
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki transfer-owner",
+      "schema": {
+        "properties": {
+          "--expected-owner": {
+            "action": "_StoreAction",
+            "aliases": [
+              "--expected-owner"
+            ],
+            "default": null,
+            "nargs": null,
+            "type": "string"
+          },
+          "--expected-version": {
+            "action": "_StoreAction",
+            "aliases": [
+              "--expected-version"
+            ],
+            "default": null,
+            "nargs": null,
+            "type": "integer"
+          },
+          "--operation-id": {
+            "action": "_StoreAction",
+            "aliases": [
+              "--operation-id"
+            ],
+            "default": null,
+            "nargs": null,
+            "type": "string"
+          },
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "subject": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "nargs": null,
+            "position": 1,
+            "type": "string"
+          },
+          "wiki": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "nargs": null,
+            "position": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "--expected-owner",
+          "--expected-version",
+          "--operation-id",
+          "subject",
+          "wiki"
+        ],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki unshare",
+      "schema": {
+        "properties": {
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "subject": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "description": "Exact subject from the recipient's wiki whoami",
+            "nargs": null,
+            "position": 1,
+            "type": "string"
+          },
+          "wiki": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "nargs": null,
+            "position": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject",
+          "wiki"
+        ],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki user",
+      "schema": {
+        "properties": {
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "subcommand_required": true
+    },
+    {
+      "name": "wiki user resume",
+      "schema": {
+        "properties": {
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "subject": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "description": "Exact human subject from wiki whoami",
+            "nargs": null,
+            "position": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject"
+        ],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki user set",
+      "schema": {
+        "properties": {
+          "--local-copies": {
+            "action": "_StoreAction",
+            "aliases": [
+              "--local-copies"
+            ],
+            "default": null,
+            "enum": [
+              "allow",
+              "deny"
+            ],
+            "nargs": null,
+            "type": "string"
+          },
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "subject": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "nargs": null,
+            "position": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject"
+        ],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki user status",
+      "schema": {
+        "properties": {
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "subject": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "description": "Exact human subject from wiki whoami",
+            "nargs": null,
+            "position": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject"
+        ],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki user suspend",
+      "schema": {
+        "properties": {
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          },
+          "subject": {
+            "action": "_StoreAction",
+            "aliases": [],
+            "default": null,
+            "description": "Exact human subject from wiki whoami",
+            "nargs": null,
+            "position": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject"
+        ],
+        "type": "object"
+      },
+      "subcommand_required": false
+    },
+    {
+      "name": "wiki whoami",
+      "schema": {
+        "properties": {
+          "--access": {
+            "action": "_StoreTrueAction",
+            "aliases": [
+              "--access"
+            ],
+            "default": false,
+            "description": "Include your current effective wiki permissions",
+            "nargs": 0,
+            "type": "boolean"
+          },
+          "-h": {
+            "action": "_HelpAction",
+            "aliases": [
+              "-h",
+              "--help"
+            ],
+            "description": "show this help message and exit",
+            "nargs": 0,
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "subcommand_required": false
+    }
+  ],
+  "coverage": {
+    "cli": "partial",
+    "configuration": "unsupported",
+    "environment": "unsupported",
+    "instructions": "unsupported",
+    "profiles": "unsupported",
+    "prompts": "unsupported",
+    "resource_templates": "unsupported",
+    "resources": "unsupported",
+    "tools": "unsupported",
+    "web": "complete"
+  },
+  "coverage_notes": "All wiki parser declarations and interactive web UI actions are extracted. Other entrypoints, MCP, configuration and runtime behavior require separate review.",
+  "schema": 1,
+  "web": [
+    {
+      "endpoints": [
+        "POST /ui/api/accounts/copies",
+        "POST /ui/api/accounts/profiles",
+        "POST /ui/api/accounts/status"
+      ],
+      "name": "administration_accounts",
+      "page": "/administration"
+    },
+    {
+      "endpoints": [
+        "GET /ui/api/agents",
+        "POST /ui/api/agents",
+        "POST /ui/api/agents/{id}",
+        "POST /ui/api/agents/{id}/revoke"
+      ],
+      "name": "agents_manage",
+      "page": "/agents"
+    },
+    {
+      "endpoints": [
+        "GET /auth/callback",
+        "GET /auth/login",
+        "GET /auth/signed-out",
+        "POST /auth/logout"
+      ],
+      "name": "auth_signin_signout",
+      "page": "/auth/login"
+    },
+    {
+      "endpoints": [
+        "POST /ui/api/wikis"
+      ],
+      "name": "catalog_create_wiki",
+      "page": "/"
+    },
+    {
+      "endpoints": [
+        "GET /"
+      ],
+      "name": "catalog_filter",
+      "page": "/"
+    },
+    {
+      "endpoints": [
+        "GET /ui/api/devices",
+        "POST /ui/api/devices",
+        "POST /ui/api/devices/{id}/revoke"
+      ],
+      "name": "connections_devices",
+      "page": "/connections"
+    },
+    {
+      "endpoints": [
+        "GET /ui/api/creation-attempts",
+        "POST /ui/api/creation-attempts/{slug}/retire"
+      ],
+      "name": "creation_attempts_retire",
+      "page": "/creation-attempts"
+    },
+    {
+      "endpoints": [
+        "GET /drive/windows"
+      ],
+      "name": "drive_windows_setup",
+      "page": "/drive/windows"
+    },
+    {
+      "endpoints": [
+        "DELETE /ui/api/wikis/{slug}"
+      ],
+      "name": "trash_purge",
+      "page": "/trash"
+    },
+    {
+      "endpoints": [
+        "POST /ui/api/wikis/{slug}/restore"
+      ],
+      "name": "trash_restore",
+      "page": "/trash"
+    },
+    {
+      "endpoints": [
+        "GET /ui/api/wikis/{slug}/access",
+        "GET /ui/api/wikis/{slug}/people",
+        "POST /ui/api/wikis/{slug}/access",
+        "POST /ui/api/wikis/{slug}/profiles"
+      ],
+      "name": "wiki_access_manage",
+      "page": "/wikis/{slug}/access"
+    },
+    {
+      "endpoints": [
+        "POST /ui/api/workspace-sessions",
+        "POST /ui/api/workspace-sessions/{id}/cancel",
+        "POST /ui/api/workspace-sessions/{id}/stop"
+      ],
+      "name": "wiki_conversation",
+      "page": "/wikis/{slug}"
+    },
+    {
+      "endpoints": [
+        "PATCH /ui/api/wikis/{slug}"
+      ],
+      "name": "wiki_rename",
+      "page": "/wikis/{slug}"
+    },
+    {
+      "endpoints": [
+        "GET /ui/api/wikis/{slug}/archive",
+        "POST /ui/api/wikis/{slug}/archive"
+      ],
+      "name": "wiki_settings_archive",
+      "page": "/wikis/{slug}/settings"
+    },
+    {
+      "endpoints": [
+        "GET /ui/api/wikis/{slug}/settings",
+        "POST /ui/api/wikis/{slug}/settings"
+      ],
+      "name": "wiki_settings_copies",
+      "page": "/wikis/{slug}/settings"
+    },
+    {
+      "endpoints": [
+        "GET /ui/api/wikis/{slug}/short-name",
+        "PATCH /ui/api/wikis/{slug}/short-name"
+      ],
+      "name": "wiki_settings_short_name",
+      "page": "/wikis/{slug}/settings"
+    },
+    {
+      "endpoints": [
+        "POST /ui/api/wikis/{slug}/trash"
+      ],
+      "name": "wiki_settings_trash",
+      "page": "/wikis/{slug}/settings"
+    },
+    {
+      "endpoints": [
+        "GET /ui/api/wikis/{slug}/sources",
+        "GET /ui/api/wikis/{slug}/submission",
+        "POST /ui/api/wikis/{slug}/sources"
+      ],
+      "name": "wiki_upload_source",
+      "page": "/wikis/{slug}"
+    }
+  ]
+}

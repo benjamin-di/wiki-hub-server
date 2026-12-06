@@ -1,17 +1,65 @@
 {% extends "base.html" %}
-{% block title %}Settings · {{ wiki.title }} · Wiki Hub{% endblock %}
+{% block title %}Settings · {{ wiki.label }} · Wiki Hub{% endblock %}
 {% block content %}
-<a class="back" href="/wikis/{{ wiki.slug }}">← {{ wiki.title }}</a>
-<h1>Wiki settings</h1><p class="muted">{{ wiki.title }}</p><div id="message" class="status" role="status"></div>
-<section class="panel"><h2>Managed copies</h2><p>Allow managed Git copies and network drive access. Each person's own copy settings also apply.</p>
-{% if copies.pending %}<div class="notice">Copy settings are pending. API access follows current grants; Git or drive access may retain its previous state. Retry to finish the update.</div>{% endif %}
-<form class="manage-form" data-endpoint="/ui/api/wikis/{{ wiki.slug }}/settings" data-pending-message="Copy settings are pending. Git or drive access may retain its previous state. Refresh status or retry the same setting to finish." data-confirm="Changing copy access can disconnect Git copies and network drives. Previously downloaded files cannot be recalled.">
-<label class="checkbox"><input type="checkbox" name="local_copies" {% if copies.local_copies %}checked{% endif %}> Allow managed copies and drive access</label>
-<button class="button primary" type="submit">{{ 'Retry copy settings' if copies.pending else 'Save copy settings' }}</button></form></section>
-<section class="panel"><h2>Archive</h2><p>Archived content stays readable. Content edits and unfinished ingests stop; sharing remains available.</p>
-<p>Current state: <strong>{{ archive.status }}</strong></p>
-{% if archive.pending %}<div class="notice">The archive update is pending. Content remains read only until its backend update completes. Retry the requested change below.</div>{% endif %}
-<form class="manage-form" data-endpoint="/ui/api/wikis/{{ wiki.slug }}/archive" data-pending-message="The archive update is pending. Content remains read only until the backend update completes. Refresh status or retry the requested setting." data-confirm="This changes content access and managed Git credentials for everyone using this wiki.">
-<label for="archive-state">Content access</label><select id="archive-state" name="archived" data-boolean><option value="true" {% if archive.status in ['archiving','archived'] %}selected{% endif %}>Archived · read only</option><option value="false" {% if archive.status not in ['archiving','archived'] %}selected{% endif %}>Open for edits</option></select>
-<button class="button primary" type="submit">{{ 'Retry archive update' if archive.pending else 'Save archive setting' }}</button></form></section>
+<a class="back" href="/wikis/{{ wiki.slug }}">← {{ wiki.label }}</a>
+<div class="page-top">
+  <div>
+    <p class="eyebrow">{{ wiki.label }}</p>
+    <h1>Wiki settings</h1>
+    <p class="muted small">{{ 'Owned by you · shared with ' ~ wiki.shared_count if wiki.is_owner else 'Shared by ' ~ wiki.owner.name }}</p>
+  </div>
+  <span class="pill {{ 'pill-success' if wiki.status == 'ready' else 'pill-warning' if wiki.status in ['initializing', 'importing', 'archiving', 'reopening'] else '' }}"><span class="status-dot" aria-hidden="true"></span>{{ wiki.state_label }}</span>
+</div>
+<div id="message" class="status" role="status"></div>
+<section class="panel">
+  <h2>Preferred short name</h2>
+  <p class="muted">Stable storage identifier: <code>{{ wiki.slug }}</code>. Git, Drive and Inbox paths keep this identifier. Previous short names stay reserved and continue to address this wiki under current access.</p>
+  {% if wiki.status == 'ready' %}
+  <form id="short-name-form" class="manage-form" data-wiki="{{ wiki.slug }}" data-expected-name="{{ wiki.short_name }}" data-name-version="{{ wiki.name_version }}">
+    <label for="short-name">Short name</label>
+    <input id="short-name" name="short_name" value="{{ wiki.short_name }}" pattern="[a-z][a-z0-9-]{0,62}" maxlength="63" required>
+    <button class="button primary" type="submit">Save short name</button>
+    <p id="short-name-error" class="status" role="status"></p>
+  </form>
+  {% else %}
+  <p>Current short name: <code>{{ wiki.short_name }}</code>. Changes require a ready wiki.</p>
+  {% endif %}
+</section>
+<section class="panel">
+  <h2>Managed copies</h2>
+  <p class="muted">Allow managed Git copies and network drive access. Each person's own copy settings also apply.</p>
+  {% if copies.pending %}<div class="notice">Copy settings are pending. API access follows current grants; Git or drive access may retain its previous state. Retry to finish the update.</div>{% endif %}
+  <form class="manage-form" data-endpoint="/ui/api/wikis/{{ wiki.slug }}/settings" data-pending-message="Copy settings are pending. Git or drive access may retain its previous state. Refresh status or retry the same setting to finish." data-confirm="Changing copy access can disconnect Git copies and network drives. Previously downloaded files cannot be recalled.">
+    <label class="checkbox"><input type="checkbox" name="local_copies" {% if copies.local_copies %}checked{% endif %}> Allow managed copies and drive access</label>
+    <div class="actions">
+      <button class="button primary" type="submit">{{ 'Retry copy settings' if copies.pending else 'Save copy settings' }}</button>
+    </div>
+  </form>
+</section>
+<section class="panel">
+  <div class="section-top">
+    <div>
+      <h2>Archive</h2>
+      <p class="muted">Keep this wiki for later and stop all access. Archive retains it indefinitely. Members and access stay, so a Manager can reopen it.</p>
+    </div>
+    <span class="pill {{ 'pill-warning' if archive.pending else '' }}">{{ wiki.state_label }}</span>
+  </div>
+  {% if archive.pending %}<div class="notice">The archive update is pending. Content stays sealed until reopening completes. Retry the requested change below.</div>{% endif %}
+  {% set archive_target = archive.status not in ['archived', 'reopening'] %}
+  {% set archive_action = ('Retry archive' if archive.pending else 'Archive wiki…') if archive_target else ('Retry reopen' if archive.pending else 'Reopen wiki…') %}
+  <form class="manage-form" data-endpoint="/ui/api/wikis/{{ wiki.slug }}/archive" data-archive-title="{{ wiki.title }}" data-pending-message="The archive update is pending. Content stays sealed until reopening completes. Refresh status or retry the requested change.">
+    <input type="hidden" name="archived" value="{{ 'true' if archive_target else 'false' }}" data-boolean>
+    <button class="button {{ 'subtle' if archive_target else 'primary' }}" type="submit">{{ archive_action }}</button>
+  </form>
+  <p class="help">Reads already being returned may finish. Existing Git clones and downloaded files cannot be recalled. Operators’ storage and backups are outside this boundary.</p>
+</section>
+{% if wiki.can_delete %}
+<section class="panel">
+  <h2>Danger zone</h2>
+  <p class="muted">Move to Trash. Permanently deleted after 30 days.</p>
+  <form class="lifecycle-form" data-action="trash" data-wiki="{{ wiki.slug }}" data-title="{{ wiki.title }}">
+    <button class="button danger" type="submit">Delete wiki…</button>
+  </form>
+</section>
+{% endif %}
 {% endblock %}

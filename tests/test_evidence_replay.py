@@ -13,10 +13,11 @@ async def test_pinned_page_reference_and_original_survive_update_and_rollback(se
     original = b"The workshop opens at 09:30."
     first = await service.ingest("owner", "starter", "first.txt", base64.b64encode(original).decode())
     await asyncio.gather(*service.tasks)
-    revision = (await service.job("owner", first["id"]))["revision"]
+    filed = await service.job("owner", first["id"])
+    revision = filed["revision"]
     page = await service.read_page("owner", "starter", "wiki/workshop.md", revision)
     reference = f"reference/{first['id']}.txt"
-    raw = f"raw/{first['id']}-first.txt"
+    raw = filed["filed_path"]
     await service.ingest("owner", "starter", "second.txt", base64.b64encode(b"A dated correction").decode())
     await asyncio.gather(*service.tasks)
     assert (await service.read_page("owner", "starter", "wiki/workshop.md", revision)) == page

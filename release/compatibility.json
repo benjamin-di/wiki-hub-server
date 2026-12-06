@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "version": "6.12.4",
+  "state": {
+    "change": "none",
+    "from": "wiki-hub-6.0-named-intake-bundles-and-drive-journal",
+    "to": "wiki-hub-6.0-named-intake-bundles-and-drive-journal"
+  },
+  "configuration": {
+    "change": "none",
+    "from": "wiki-hub-5.0-hosted-broker-admission-readiness-storage",
+    "to": "wiki-hub-5.0-hosted-broker-admission-readiness-storage"
+  }
+}

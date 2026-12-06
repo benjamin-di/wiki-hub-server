@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% block title %}OpenCloud Desktop · Wiki Hub{% endblock %}
+{% block content %}
+<div class="drive-setup">
+  <a class="back" href="/connections">← Connections</a>
+  <div id="message" class="status" role="status" aria-live="polite"></div>
+  <section class="drive-hero" aria-labelledby="desktop-heading">
+    <div>
+      <p class="eyebrow">Recommended · Works anywhere</p>
+      <h1 id="desktop-heading">Your wikis.<br>In Explorer &amp; Finder.</h1>
+      <p class="lead">Sync your wikis to Windows, macOS, or Linux over HTTPS. Files stay in the cloud until you open them, and your current permissions come with you.</p>
+      {% if desktop_app %}
+      <p class="desktop-status-row"><span class="pill pill-success"><span class="status-dot" aria-hidden="true"></span>Last seen</span><span class="help"><time datetime="{{ desktop_app.last_seen }}" title="{{ desktop_app.last_seen[:19] | replace('T', ' ') }} UTC" data-relative>{{ desktop_app.last_seen[:16] | replace('T', ' ') }} UTC</time></span></p>
+      {% endif %}
+      <div class="server-copy-box">
+        <span class="conn-meta-label">Your Wiki Hub server address</span>
+        <div class="server-copy-row">
+          <code id="desktop-origin">{{ origin }}</code>
+          <button type="button" class="button primary btn-xs" data-copy="{{ origin }}" aria-label="Copy Wiki Hub server address">Copy address</button>
+        </div>
+      </div>
+      <p class="help">Works over any internet connection · No VPN or local network required · Uses your normal browser sign-in</p>
+    </div>
+    <div class="drive-preview" aria-hidden="true">
+      <div class="drive-window-bar"><span></span><span></span><span></span></div>
+      <div class="drive-window-body">
+        <svg class="drive-folder" width="54" height="44" viewBox="0 0 54 44" fill="none"><path d="M3 10a5 5 0 0 1 5-5h12l6 6h20a5 5 0 0 1 5 5v19a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5V10Z" fill="currentColor" opacity=".2"/><path d="M3 20a4 4 0 0 1 4-4h40a4 4 0 0 1 4 4v15a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5V20Z" fill="currentColor"/></svg>
+        <strong>Wikis</strong>
+        <span>OpenCloud · Files On-Demand</span>
+        <div class="drive-preview-row">▱ &nbsp; wiki/ · Editable pages</div>
+        <div class="drive-preview-row">▱ &nbsp; raw/ · Drop files to ingest</div>
+        <div class="drive-preview-row">▱ &nbsp; output/ · Reports &amp; exports</div>
+        <div class="drive-preview-caption">Illustration · Your folders follow your access</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" aria-labelledby="install-heading">
+    <h2 id="install-heading">1. Install OpenCloud Desktop</h2>
+    <p class="muted">Choose your operating system to get the official OpenCloud Desktop app.</p>
+    <div class="os-tabs" role="tablist" aria-label="Operating system" data-os-tabs>
+      <button type="button" class="os-tab" role="tab" id="tab-windows" aria-controls="panel-windows" aria-selected="true" tabindex="0" data-os="windows">Windows 11</button>
+      <button type="button" class="os-tab" role="tab" id="tab-macos" aria-controls="panel-macos" aria-selected="false" tabindex="-1" data-os="macos">macOS</button>
+      <button type="button" class="os-tab" role="tab" id="tab-linux" aria-controls="panel-linux" aria-selected="false" tabindex="-1" data-os="linux">Linux</button>
+    </div>
+    <div id="panel-windows" class="os-panel" role="tabpanel" aria-labelledby="tab-windows" data-os-panel="windows">
+      <p>Install from the Microsoft Store for automatic updates and native Explorer Files On-Demand integration.</p>
+      <div class="member-controls">
+        <a class="button primary" href="https://apps.microsoft.com/detail/9pbx43hcmldq" target="_blank" rel="noreferrer noopener">Get from Microsoft Store <span aria-hidden="true">↗</span></a>
+        <a class="button" href="https://github.com/opencloud-eu/desktop/releases/latest" target="_blank" rel="noreferrer noopener">Download installer (GitHub) <span aria-hidden="true">↗</span></a>
+      </div>
+      <details class="conn-manual">
+        <summary>Or install with winget</summary>
+        <p class="help">Paste into PowerShell or Windows Terminal:</p>
+        <div class="conn-copy-row"><code>winget install 9PBX43HCMLDQ</code><button type="button" class="button subtle btn-xs" data-copy="winget install 9PBX43HCMLDQ" aria-label="Copy winget install command">Copy</button></div>
+      </details>
+    </div>
+    <div id="panel-macos" class="os-panel" role="tabpanel" aria-labelledby="tab-macos" data-os-panel="macos" hidden>
+      <p>Download the macOS package from the official OpenCloud Desktop releases. Integrates with Finder using FileProvider.</p>
+      <div class="member-controls">
+        <a class="button primary" href="https://github.com/opencloud-eu/desktop/releases/latest" target="_blank" rel="noreferrer noopener">Download for macOS <span aria-hidden="true">↗</span></a>
+      </div>
+    </div>
+    <div id="panel-linux" class="os-panel" role="tabpanel" aria-labelledby="tab-linux" data-os-panel="linux" hidden>
+      <p>Download the AppImage or distribution package from the official OpenCloud Desktop releases.</p>
+      <div class="member-controls">
+        <a class="button primary" href="https://github.com/opencloud-eu/desktop/releases/latest" target="_blank" rel="noreferrer noopener">Download for Linux <span aria-hidden="true">↗</span></a>
+      </div>
+    </div>
+  </section>
+
+  <ol class="drive-steps" aria-label="Connect steps">
+    <li><span aria-hidden="true">1</span><div><h2>Open OpenCloud Desktop</h2><p>Launch the app after installing and choose <strong>Add account</strong>.</p></div></li>
+    <li><span aria-hidden="true">2</span><div><h2>Paste your server address</h2><p>Enter <code>{{ origin }}</code> and select <strong>Next</strong>.</p></div></li>
+    <li><span aria-hidden="true">3</span><div><h2>Sign in in your browser</h2><p>Approve access with your usual account. Your <strong>Wikis</strong> folder appears in Explorer or Finder automatically.</p></div></li>
+  </ol>
+
+  <section class="panel" aria-labelledby="folders-heading">
+    <h2 id="folders-heading">How your Wikis folder works</h2>
+    <p class="muted">Every active wiki you can access with local copies enabled appears as a folder inside <strong>Wikis</strong>.</p>
+    <div class="folder-guide">
+      <div class="folder-guide-item">
+        <code>wiki/</code>
+        <p>Read and edit Markdown pages (Editors &amp; Managers). Saved changes publish automatically; conflicting edits keep a safe conflict copy.</p>
+      </div>
+      <div class="folder-guide-item">
+        <code>raw/</code>
+        <p>Drop PDFs, documents, or notes here to automatically file and organize them into the wiki (Contributors and above). Accepted originals stay read-only.</p>
+      </div>
+      <div class="folder-guide-item">
+        <code>output/</code>
+        <p>Editable reports, spreadsheets, and exports for Editors &amp; Managers.</p>
+      </div>
+      <div class="folder-guide-item">
+        <code>reference/</code>
+        <p>Read-only extracted text and source citations maintained by Wiki Hub.</p>
+      </div>
+    </div>
+    <p class="help">Files download on demand when you open them, so syncing takes almost no local disk space.</p>
+  </section>
+
+  <details class="panel">
+    <summary>Troubleshooting and disconnecting</summary>
+    <p><strong>A wiki is missing?</strong> Only active (non-archived) wikis where both your account and the wiki allow local copies appear in OpenCloud Desktop.</p>
+    <p><strong>Edited a read-only file under <code>raw/</code>?</strong> Accepted originals under <code>raw/</code> are read-only and never overwritten on the server. If OpenCloud Desktop logs <code>Couldn't create placeholder info</code> after an accidental local edit, delete the modified local file and the next sync restores the original cloud placeholder.</p>
+    <p><strong>How do I disconnect a computer?</strong> Remove the account in OpenCloud Desktop and revoke its authorization in <a href="{{ authorized_apps_url }}" rel="noreferrer">your identity provider</a>. Already issued tokens may remain valid until they expire.</p>
+    {% if drive_enabled %}
+    <p><strong>Cannot install apps on a Windows PC?</strong> On your local network or private VPN, you can still map the no-install <a href="/drive/windows?format=page">SMB network drive</a> instead.</p>
+    {% endif %}
+  </details>
+</div>
+{% endblock %}

@@ -38,7 +38,11 @@ services:
 
   app:
     <<: *common
-    build: {context: ..}
+    build:
+      context: ..
+      args:
+        VERSION: ${WIKI_BUILD_VERSION:-}
+        VCS_REF: ${WIKI_BUILD_REVISION:-}
     image: ${WIKI_HUB_IMAGE:-wiki-hub-local}
     user: "1001:1001"
     mem_limit: 512m
@@ -49,6 +53,7 @@ services:
       OIDC_JWKS_URL: http://id:1411/.well-known/jwks.json
       WIKI_OIDC_CLIENT_ID: wiki-cli
       WIKI_AUTHORIZED_APPS_URL: ${WIKI_AUTHORIZED_APPS_URL:-}
+      SIGNIN_WINDOW_SUITE: ${SIGNIN_WINDOW_SUITE:-}
       WIKI_WEB_CLIENT_ID: wiki-web
       WIKI_WEB_CLIENT_SECRET: ${WIKI_WEB_CLIENT_SECRET:-}
       WIKI_WEB_SESSION_KEY: ${WIKI_WEB_SESSION_KEY:-}
@@ -60,22 +65,46 @@ services:
       FORGEJO_USERNAME: ${FORGEJO_USERNAME:?set the system Git account}
       FORGEJO_PASSWORD: ${FORGEJO_PASSWORD:?generate the system Git password}
       WIKI_INGEST_URL: http://runner:8100
+      WIKI_EXTRACTION_URL: http://extractor:8200
       WIKI_STATE_DIR: /data
       WIKI_WORKSPACE_DIR: /workspaces
     volumes: [app:/data, workspaces:/workspaces]
     tmpfs: ["/tmp:rw,nosuid,nodev,size=128m,uid=1001,gid=1001,mode=1777"]
     ports: [127.0.0.1:8000:8000]
-    networks: [backend, jobs, edge]
+    networks: [backend, jobs, extraction, edge]
     depends_on:
       git: {condition: service_healthy}
       id: {condition: service_healthy}
       runner: {condition: service_healthy}
+      extractor: {condition: service_healthy}
     healthcheck:
       test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
       interval: 60s
       timeout: 5s
       retries: 3
       start_period: 2m
+      start_interval: 2s
+
+  extractor:
+    <<: *common
+    image: ${WIKI_HUB_IMAGE:-wiki-hub-local}
+    entrypoint: [wiki-extractor]
+    init: true
+    user: "1001:1001"
+    mem_limit: 768m
+    memswap_limit: 768m
+    pids_limit: 128
+    environment:
+      WIKI_UPLOAD_LIMIT: "33554432"
+      WIKI_OCR_LANGUAGES: eng
+    tmpfs: ["/scratch:rw,nosuid,nodev,noexec,size=512m,uid=1001,gid=1001,mode=0700"]
+    networks: [extraction]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8200/health', timeout=4)"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
       start_interval: 2s
 
   runner:
@@ -95,6 +124,7 @@ services:
       WIKI_MODEL_OUTPUT_TOKENS: ${WIKI_MODEL_OUTPUT_TOKENS:-8192}
       WIKI_MODEL_CONTEXT_LIMIT: ${WIKI_MODEL_CONTEXT_LIMIT:-256000}
       WIKI_MODEL_RESPONSE_LIMIT: ${WIKI_MODEL_RESPONSE_LIMIT:-2000000}
+      WIKI_MODEL_SUPPORTS_IMAGES: ${WIKI_MODEL_SUPPORTS_IMAGES:-false}
     volumes: [workspaces:/workspaces]
     tmpfs: ["/tmp:rw,nosuid,nodev,size=64m,uid=1001,gid=1001,mode=1777"]
     networks: [jobs, models]
@@ -204,6 +234,7 @@ services:
 networks:
   backend: {internal: true}
   jobs: {internal: true}
+  extraction: {internal: true}
   edge: {}
   models: {}
 

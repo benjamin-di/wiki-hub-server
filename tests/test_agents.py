@@ -25,7 +25,7 @@ class Humans:
         return None
 
 
-async def test_agents_need_explicit_grants_and_never_get_git_or_admin(service):
+async def test_agents_need_explicit_grants_and_never_get_writable_git_or_admin(service):
     await service.create("owner", "starter", "Starter")
     with pytest.raises(Denied):
         await service.add_agent("stranger", "Uninvited")
@@ -39,10 +39,11 @@ async def test_agents_need_explicit_grants_and_never_get_git_or_admin(service):
     assert await service.list_wikis(identifier) == []
     await service.share("owner", "starter", identifier, "read")
     assert await service.read_page(identifier, "starter", "wiki/index.md")
+    assert (await service.clone(identifier, "starter", write=False))["write"] is False
     for operation in (
         service.create(identifier, "other", "Other"), service.add_agent(identifier, "Child"),
         service.share(identifier, "starter", "stranger", "read"),
-        service.clone(identifier, "starter", write=False), service.rollback(identifier, "starter", "a" * 40),
+        service.clone(identifier, "starter", write=True), service.rollback(identifier, "starter", "a" * 40),
         service.ingest(identifier, "starter", "note.txt", base64.b64encode(b"Source").decode()),
         service.revoke_agent("stranger", identifier),
     ):
@@ -144,7 +145,9 @@ def test_live_http_agent_token_revocation_and_one_time_credential_response(setti
         client.post("/api/wikis/starter/share", headers=owner,
                     json={"subject": agent["id"], "role": "read"}).raise_for_status()
         assert len(client.get("/api/wikis", headers=bearer).json()) == 1
-        assert client.post("/api/wikis/starter/clone", headers=bearer, json={"write": False}).status_code == 403
+        copied = client.post("/api/wikis/starter/clone", headers=bearer, json={"write": False})
+        assert copied.status_code == 200 and copied.json()["write"] is False
+        assert client.post("/api/wikis/starter/clone", headers=bearer, json={"write": True}).status_code == 403
         assert agent["credential"] not in client.get("/api/agents", headers=owner).text
         client.post(f"/api/agents/{agent['id']}/revoke", headers=owner).raise_for_status()
         assert client.get("/api/wikis", headers=bearer).status_code == 401

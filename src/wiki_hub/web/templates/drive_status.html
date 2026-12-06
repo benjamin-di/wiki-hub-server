@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}Wiki drive status · Wiki Hub{% endblock %}
+{% block content %}
+<a class="back" href="/connections">← Connections</a>
+<div class="page-top">
+  <div>
+    <p class="eyebrow">Network drive</p>
+    <h1>Wiki drive status</h1>
+    <p class="muted">{% if job %}Details for one submitted drive drop.{% else %}Pending drops and results from the last seven days.{% endif %}</p>
+  </div>
+  {% if job %}<a class="button" href="/drive/status">All drops</a>{% endif %}
+</div>
+{% if job %}
+<section class="panel">
+  <dl class="facts">
+    <dt>Source</dt><dd>{{ job.filename }}</dd>
+    <dt>Wiki</dt><dd><a href="/wikis/{{ job.wiki }}">{{ job.wiki }}</a></dd>
+    <dt>Status</dt><dd><span class="pill {{ 'pill-success' if job.status == 'completed' else 'pill-danger' if job.status == 'failed' else 'pill-warning' if job.status in ['queued', 'running', 'interrupted'] else '' }}">{{ job.status }}</span></dd>
+    {% if job.filed_path %}<dt>Filed path</dt><dd><code>{{ job.filed_path }}</code></dd>{% endif %}
+    {% if job.error %}<dt>Details</dt><dd class="status error">{{ job.error }}</dd>{% endif %}
+    {% if job.filing_note %}<dt>Filing note</dt><dd>{{ job.filing_note }}</dd>{% endif %}
+  </dl>
+</section>
+{% else %}
+{% if drops %}
+<section class="panel">
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead><tr><th>Item</th><th>Wiki</th><th>Status</th><th>Filed path</th><th>Changed pages</th><th>Details</th></tr></thead>
+      <tbody>
+      {% for drop in drops %}
+      <tr>
+        <td><code>{{ drop.path }}</code></td>
+        <td><a href="/wikis/{{ drop.wiki }}">{{ drop.wiki }}</a></td>
+        <td><span class="pill {{ 'pill-success' if drop.state == 'Filed' else 'pill-danger' if drop.state in ['Failed', 'Rejected'] else 'pill-warning' if drop.state in ['Pending', 'Queued', 'Running'] else '' }}">{{ drop.state }}</span>{% if drop.state == 'Duplicate' %} of <code>{{ drop.filed_path }}</code>{% endif %}</td>
+        <td>{% if drop.filed_path %}<code>{{ drop.filed_path }}</code>{% endif %}</td>
+        <td>{{ drop.get('changed_pages', []) | join(', ') }}</td>
+        <td>
+          {% if drop.reason %}<span>{{ drop.reason }}</span> {% endif %}
+          {% if drop.job %}<a class="text-link" href="/drive/job?id={{ drop.job }}">Job</a>{% endif %}
+          {% if drop.can_ingest %}
+          <form method="post" action="/drive/status" class="inline-form">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="path" value="{{ drop.selector }}">
+            <button type="submit" class="button primary btn-xs"{% if selected == drop.selector %} autofocus{% endif %}>Ingest now</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% else %}
+<section class="empty">
+  <h2>No recent drive drops.</h2>
+  <p class="muted">Pending drops and results from the last seven days will appear here.</p>
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}

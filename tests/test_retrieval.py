@@ -1,4 +1,7 @@
+import asyncio
 import sqlite3
+import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -106,12 +109,12 @@ async def test_cross_wiki_search_covers_only_current_grants(service):
     assert (await service.search("reader", None, "aisle"))["results"] == []
 
 
-async def test_cross_wiki_search_reports_one_failing_wiki_without_hiding_others(service, monkeypatch):
+async def test_cross_wiki_search_reports_one_failing_wiki_without_hiding_others(service, monkeypatch, caplog):
     await handbook(service)
     await service.create("owner", "broken", "Broken")
     search_wiki = service._search_wiki
 
-    failure = GitError("Synthetic backend failure")
+    failure = GitError("Synthetic backend failure containing private query text")
 
     async def failing(subject, wiki, *args):
         if wiki == "broken":
@@ -121,6 +124,8 @@ async def test_cross_wiki_search_reports_one_failing_wiki_without_hiding_others(
     monkeypatch.setattr(service, "_search_wiki", failing)
     result = await service.search("owner", None, "aisle")
     assert result["unavailable"] == ["broken"] and result["results"][0]["wiki"] == "handbook"
+    assert "Global search unavailable for broken (GitError)" in caplog.text
+    assert "private query text" not in caplog.text
     with pytest.raises(GitError):
         await service.search("owner", "broken", "aisle")
     failure = Denied("Synthetic revocation during search")
@@ -161,7 +166,8 @@ async def test_ranged_reads_validate_lines_and_suggest_close_paths(service):
     assert page["content"] == "## Seats\n\nPrefers an aisle seat on long flights.\n"
     assert (page["start_line"], page["end_line"], page["total_lines"], page["revision"]) == (3, 5, 9, revision)
     assert (await service.read_page("owner", "handbook", "wiki/travel.md", None, 8))["end_line"] == 9
-    for start, end in ((0, None), (5, 4), (10, None), ("2", None)):
+    for start, end in ((0, None), (5, 4), (10, None), ("2", None),
+                       (None, 0), (1, False), (1, 0.0), (1, "")):
         with pytest.raises(ContentError):
             await service.read_page("owner", "handbook", "wiki/travel.md", None, start, end)
     with pytest.raises(ContentError, match="Close matches: wiki/travel.md"):
@@ -169,6 +175,23 @@ async def test_ranged_reads_validate_lines_and_suggest_close_paths(service):
     whole = await service.read_page("owner", "handbook", "wiki/travel.md")
     assert whole == {"wiki": "handbook", "path": "wiki/travel.md", "revision": revision,
                      "content": HANDBOOK["wiki/travel.md"]}
+
+
+async def test_missing_path_suggestions_exclude_legacy_non_utf8_names(service, monkeypatch):
+    import json
+
+    await handbook(service)
+    real_list = service.git.list_files
+
+    def list_with_legacy(repo, revision="HEAD"):
+        return [*real_list(repo, revision), "wiki/travle\udce9.md", "raw/notes\udce9.pdf"]
+
+    monkeypatch.setattr(service.git, "list_files", list_with_legacy)
+    for query in ("wiki/travle.md", "raw/notes.pdf"):
+        with pytest.raises(ContentError) as error:
+            await service.read_page("owner", "handbook", query)
+        encoded = json.dumps({"error": str(error.value)}, ensure_ascii=False).encode("utf-8")
+        assert b"No file" in encoded and "\udce9" not in str(error.value)
 
 
 async def test_mcp_tools_number_lines_and_return_an_outline_for_long_files(service):
@@ -328,8 +351,9 @@ async def test_busy_or_unavailable_overview_does_not_hide_the_wiki(service, monk
     monkeypatch.setattr("wiki_hub.service.OVERVIEW_BUDGET", 0.01)
     async with service.lock("handbook"):
         assert await service.list_wikis("owner") == [
-            {k: v for k, v in service.state.wiki("handbook").items()
-             if k in ("slug", "title", "status", "created")}]
+            {**{k: v for k, v in service.state.wiki("handbook").items()
+                if k in ("slug", "short_name", "name_version", "status", "created")},
+             "title": "Handbook", "label": "Handbook", "owner": None, "shared_count": 0}]
 
     def unavailable(*args, **kwargs):
         raise GitError("Synthetic unavailable backend")
@@ -378,6 +402,47 @@ async def test_overview_refreshes_share_a_discovery_budget(service, monkeypatch)
     assert sum("description" in wiki for wiki in listed) == 2
 
 
+async def test_list_wikis_without_descriptions_skips_git_and_preserves_access_control(service, monkeypatch):
+    await handbook(service)
+    await service.create("owner", "private-wiki", "Private")
+    await service.share("owner", "handbook", "reader", "read")
+
+    def forbid_git(*args, **kwargs):
+        raise AssertionError(f"git must not run for grant-only listing: {args}")
+
+    monkeypatch.setattr(service.git, "run", forbid_git)
+    owner_wikis = await service.list_wikis("owner", include_descriptions=False)
+    assert [row["slug"] for row in owner_wikis] == ["handbook", "private-wiki"]
+    assert all("description" not in row for row in owner_wikis)
+
+    reader_wikis = await service.list_wikis("reader", include_descriptions=False)
+    assert [row["slug"] for row in reader_wikis] == ["handbook"]
+
+    await service.share("owner", "handbook", "reader", "none")
+    assert await service.list_wikis("reader", include_descriptions=False) == []
+
+    access = await service.effective_access("owner")
+    assert [row["slug"] for row in access["wikis"]] == ["handbook", "private-wiki"]
+
+
+async def test_mcp_wiki_list_accepts_include_descriptions_false(service, monkeypatch):
+    from fastmcp import Client
+
+    from wiki_hub.mcp import create_mcp
+
+    await handbook(service)
+
+    def forbid_git(*args, **kwargs):
+        raise AssertionError(f"git must not run for grant-only MCP listing: {args}")
+
+    monkeypatch.setattr(service.git, "run", forbid_git)
+    app = create_mcp(service, subject_provider=lambda: "owner")
+    async with Client(app) as client:
+        rows = (await client.call_tool("wiki_list", {"include_descriptions": False})).data
+    assert len(rows) == 1 and rows[0]["slug"] == "handbook"
+    assert "description" not in rows[0]
+
+
 async def test_cross_wiki_search_does_not_report_revoked_unavailable_wikis(service, monkeypatch):
     await handbook(service)
     await service.share("owner", "handbook", "reader", "read")
@@ -388,7 +453,92 @@ async def test_cross_wiki_search_does_not_report_revoked_unavailable_wikis(servi
 
     monkeypatch.setattr(service, "_search_wiki", revoked_failure)
     result = await service.search("reader", None, "aisle")
-    assert result == {"revisions": {}, "match": "all", "results": []}
+    assert result == {"revisions": {}, "match": "all", "results": [], "search_modes": {}}
+
+
+async def test_overlapping_searches_bound_fetches_and_account_for_every_wiki(service, monkeypatch):
+    slugs = {f"wiki-{number}" for number in range(8)}
+    for slug in sorted(slugs):
+        await service.create("owner", slug, slug)
+    sync = service.git.sync
+    guard, release = threading.Lock(), threading.Event()
+    saturated, overflow = threading.Event(), threading.Event()
+    active = peak = 0
+
+    def blocked(row):
+        nonlocal active, peak
+        with guard:
+            active += 1
+            peak = max(peak, active)
+            if active == 3:
+                saturated.set()
+            if active > 3:
+                overflow.set()
+        try:
+            if not release.wait(10):
+                raise GitError("Synthetic fetch timeout")
+            if row["slug"] == "wiki-7":
+                raise GitError("Synthetic unavailable wiki")
+            return sync(row)
+        finally:
+            with guard:
+                active -= 1
+
+    monkeypatch.setattr(service.git, "sync", blocked)
+    searches = [asyncio.create_task(service.search("owner", None, "synthetic")) for _ in range(2)]
+    try:
+        assert await asyncio.to_thread(saturated.wait, 5)
+        assert not await asyncio.to_thread(overflow.wait, 0.2)
+    finally:
+        release.set()
+        results = await asyncio.gather(*searches)
+    assert peak == 3
+    for result in results:
+        assert set(result["revisions"]) == slugs - {"wiki-7"}
+        assert result["unavailable"] == ["wiki-7"]
+
+
+@pytest.mark.parametrize("stage", ["search", "fallback"])
+async def test_overlapping_searches_bound_memory_work_after_fetch(service, monkeypatch, stage):
+    slugs = {f"wiki-{number}" for number in range(8)}
+    for slug in sorted(slugs):
+        await service.create("owner", slug, slug)
+    original = getattr(SearchIndex, stage)
+    guard, release = threading.Lock(), threading.Event()
+    saturated, overflow = threading.Event(), threading.Event()
+    active = peak = 0
+
+    def blocked(*args, **kwargs):
+        nonlocal active, peak
+        with guard:
+            active += 1
+            peak = max(peak, active)
+            if active == 3:
+                saturated.set()
+            if active > 3:
+                overflow.set()
+        try:
+            if not release.wait(10):
+                raise GitError("Synthetic search timeout")
+            return original(*args, **kwargs)
+        finally:
+            with guard:
+                active -= 1
+
+    if stage == "fallback":
+        def unavailable(*args):
+            raise OSError("Synthetic unavailable derived index")
+        monkeypatch.setattr(SearchIndex, "connect", unavailable)
+    monkeypatch.setattr(SearchIndex, stage, blocked)
+    searches = [asyncio.create_task(service.search("owner", None, "synthetic")) for _ in range(2)]
+    try:
+        assert await asyncio.to_thread(saturated.wait, 5)
+        assert not await asyncio.to_thread(overflow.wait, 0.3)
+    finally:
+        release.set()
+        results = await asyncio.gather(*searches)
+    assert peak == 3
+    assert all(set(result["revisions"]) == slugs and not result.get("unavailable") for result in results)
 
 
 async def test_fallback_scan_matches_filenames_and_honours_exclusions_in_them(service):
@@ -402,3 +552,90 @@ async def test_fallback_scan_matches_filenames_and_honours_exclusions_in_them(se
         fallback = await service.search("owner", "names", query)
         assert fallback["match"] == indexed["match"]
         assert {h["path"] for h in fallback["results"]} == {h["path"] for h in indexed["results"]}
+
+
+@pytest.mark.parametrize("damaged", [False, True])
+async def test_short_search_terms_do_not_select_longer_word_prefixes(service, damaged):
+    await service.create("owner", "notes", "Notes")
+    exact = "# Articles\n\n" + "Unrelated context.\n" * 12 + "The art is on display.\n"
+    revision = push(service, "notes", {
+        "wiki/exact.md": exact,
+        "wiki/prefix.md": "# Articles\n\nArtificial lighting is available.\n",
+    })
+    expected_line = exact.splitlines().index("The art is on display.") + 1
+    index = SearchIndex(service.settings, "notes")
+    if damaged:
+        index.path.parent.mkdir(parents=True, exist_ok=True)
+        index.path.write_bytes(b"Synthetic damaged search cache")
+    result = await service.search("owner", "notes", "art")
+    assert result["revision"] == revision
+    assert [hit["path"] for hit in result["results"]] == ["wiki/exact.md"]
+    hit = result["results"][0]
+    assert hit["match_line"] == expected_line
+    assert "The art is on display." in hit["snippet"]
+
+
+@pytest.mark.parametrize("identifier,unrelated", [("record000123", "record000999"), ("12345678", "12345999")])
+async def test_corrupt_index_fallback_preserves_identifier_prefix_matches(service, identifier, unrelated):
+    await service.create("owner", "identifiers", "Identifiers")
+    push(service, "identifiers", {"wiki/exact.md": f"# Exact\n\nRecorded {identifier}.\n",
+                                  "wiki/longer.md": f"# Longer\n\nRecorded {identifier}suffix.\n",
+                                  "wiki/unrelated.md": f"# Other\n\nRecorded {unrelated}.\n"})
+    expected = {"wiki/exact.md", "wiki/longer.md"}
+    indexed = await service.search("owner", "identifiers", identifier)
+    assert {hit["path"] for hit in indexed["results"]} == expected
+    SearchIndex(service.settings, "identifiers").path.write_bytes(b"Synthetic corrupt index")
+    fallback = await service.search("owner", "identifiers", identifier)
+    assert fallback["revision"] == indexed["revision"]
+    assert {hit["path"] for hit in fallback["results"]} == expected
+
+
+def test_identifier_passage_points_to_the_matching_record():
+    text = "# Records\n\nrecord000999 is unrelated.\n\nrecord000123 is the requested record.\n"
+    hit = Query("record000123").passage("wiki/records.md", "a" * 40, text, 1)
+    assert hit["match_line"] == 5
+
+
+async def test_fetch_queue_does_not_consume_another_searchs_wiki_lock_budget(service, monkeypatch):
+    slugs = {f"wiki-{number}" for number in range(8)}
+    for slug in sorted(slugs):
+        await service.create("owner", slug, slug)
+    # One fetch fits the lock budget; three queued waves of fetches do not.
+    monkeypatch.setattr("wiki_hub.service.SEARCH_LOCK_WAIT", 0.8)
+    repos = {slug: service.git.repo(slug) for slug in slugs}
+    revisions = {repo: service.git.revision(repo) for repo in repos.values()}
+    monkeypatch.setattr(service.git, "revision", revisions.__getitem__)
+
+    def slow(row):
+        time.sleep(0.4)
+        return repos[row["slug"]]
+
+    monkeypatch.setattr(service.git, "sync", slow)
+    results = await asyncio.gather(*(service.search("owner", None, "-absent") for _ in range(2)))
+    assert all(set(result["revisions"]) == slugs and not result.get("unavailable") for result in results)
+
+async def test_busy_wiki_lock_does_not_hold_fetch_capacity_from_other_searches(service, monkeypatch):
+    for slug in ("busy", "healthy"):
+        await service.create("owner", slug, slug)
+    monkeypatch.setattr("wiki_hub.service.SEARCH_LOCK_WAIT", 0.5)
+    entered, release, history = threading.Event(), threading.Event(), service.git.history
+
+    def slow(row):
+        if row["slug"] == "busy":
+            entered.set()
+            release.wait(10)
+        return history(row)
+
+    monkeypatch.setattr(service.git, "history", slow)
+    holder = asyncio.create_task(service.history("owner", "busy"))
+    assert await asyncio.to_thread(entered.wait, 5)
+    waiting = [asyncio.create_task(service.search("owner", "busy", "synthetic")) for _ in range(3)]
+    try:
+        await asyncio.sleep(0.1)
+        scoped = await asyncio.wait_for(service.search("owner", "healthy", "synthetic"), 2)
+        unscoped = await asyncio.wait_for(service.search("owner", None, "synthetic"), 2)
+    finally:
+        release.set()
+        await asyncio.gather(holder, *waiting)
+    assert scoped["wiki"] == "healthy"
+    assert set(unscoped["revisions"]) == {"healthy"} and unscoped["unavailable"] == ["busy"]

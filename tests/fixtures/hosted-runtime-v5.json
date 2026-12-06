@@ -1,0 +1,2237 @@
+{
+  "revision": 5,
+  "synthetic": true,
+  "bounds": {
+    "prompt_utf8": 65536,
+    "request": 524288,
+    "response": 524288,
+    "event_serialized": 16384,
+    "batch_serialized": 262144,
+    "turn_output_utf8": 8388608,
+    "session_store": 134217728,
+    "terminal_reserve": 1048576,
+    "turn_seconds": 900,
+    "control_seconds": 10,
+    "poll_seconds": 1
+  },
+  "valid": [
+    {
+      "kind": "control_request",
+      "value": {
+        "schema": "wiki-hub.runtime-control/1",
+        "operation": "open",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "new_conversation": false
+      }
+    },
+    {
+      "kind": "control_request",
+      "value": {
+        "schema": "wiki-hub.runtime-control/1",
+        "operation": "status",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "conversation": "22222222222222222222222222222222"
+      }
+    },
+    {
+      "kind": "control_request",
+      "value": {
+        "schema": "wiki-hub.runtime-control/1",
+        "operation": "submit",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "conversation": "22222222222222222222222222222222",
+        "prompt": "Describe the synthetic example wiki."
+      }
+    },
+    {
+      "kind": "control_request",
+      "value": {
+        "schema": "wiki-hub.runtime-control/1",
+        "operation": "events",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "conversation": "22222222222222222222222222222222",
+        "after": 0
+      }
+    },
+    {
+      "kind": "control_request",
+      "value": {
+        "schema": "wiki-hub.runtime-control/1",
+        "operation": "cancel",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "conversation": "22222222222222222222222222222222",
+        "turn": "33333333333333333333333333333333"
+      }
+    },
+    {
+      "kind": "control_request",
+      "value": {
+        "schema": "wiki-hub.runtime-control/1",
+        "operation": "stop",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7
+      }
+    },
+    {
+      "kind": "control_result",
+      "value": {
+        "schema": "wiki-hub.runtime-control-result/1",
+        "operation": "open",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "result": {
+          "conversation": "22222222222222222222222222222222",
+          "active_turn": null,
+          "last_sequence": 0,
+          "context_epoch": 2
+        }
+      }
+    },
+    {
+      "kind": "control_result",
+      "value": {
+        "schema": "wiki-hub.runtime-control-result/1",
+        "operation": "status",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "result": {
+          "conversation": "22222222222222222222222222222222",
+          "active_turn": {
+            "conversation": "22222222222222222222222222222222",
+            "turn": "33333333333333333333333333333333",
+            "state": "accepted",
+            "reason": "none",
+            "acceptance": {
+              "origin": {
+                "runtime": "wr1",
+                "session": "aaaaaaaaaaaaaaaa",
+                "epoch": 2,
+                "generation": 7
+              },
+              "accepted_at": 1805000000,
+              "deadline_at": 1805000900
+            }
+          },
+          "last_sequence": 1,
+          "context_epoch": 2
+        }
+      }
+    },
+    {
+      "kind": "control_result",
+      "value": {
+        "schema": "wiki-hub.runtime-control-result/1",
+        "operation": "submit",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "result": {
+          "conversation": "22222222222222222222222222222222",
+          "turn": "33333333333333333333333333333333",
+          "state": "accepted",
+          "reason": "none",
+          "acceptance": {
+            "origin": {
+              "runtime": "wr1",
+              "session": "aaaaaaaaaaaaaaaa",
+              "epoch": 2,
+              "generation": 7
+            },
+            "accepted_at": 1805000000,
+            "deadline_at": 1805000900
+          }
+        }
+      }
+    },
+    {
+      "kind": "control_result",
+      "value": {
+        "schema": "wiki-hub.runtime-control-result/1",
+        "operation": "events",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "result": {
+          "events": [
+            {
+              "schema": "wiki-hub.runtime-event/1",
+              "conversation": "22222222222222222222222222222222",
+              "turn": "33333333333333333333333333333333",
+              "sequence": 1,
+              "created_at": 1805000000,
+              "type": "state",
+              "payload": {
+                "state": "accepted",
+                "reason": "none"
+              },
+              "acceptance": {
+                "origin": {
+                  "runtime": "wr1",
+                  "session": "aaaaaaaaaaaaaaaa",
+                  "epoch": 2,
+                  "generation": 7
+                },
+                "accepted_at": 1805000000,
+                "deadline_at": 1805000900
+              }
+            }
+          ],
+          "next": 1,
+          "has_more": false
+        }
+      }
+    },
+    {
+      "kind": "control_result",
+      "value": {
+        "schema": "wiki-hub.runtime-control-result/1",
+        "operation": "cancel",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "result": {
+          "acknowledged": true
+        }
+      }
+    },
+    {
+      "kind": "control_result",
+      "value": {
+        "schema": "wiki-hub.runtime-control-result/1",
+        "operation": "stop",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "result": {
+          "acknowledged": true
+        }
+      }
+    },
+    {
+      "kind": "control_error",
+      "value": {
+        "schema": "wiki-hub.runtime-control-error/1",
+        "operation": "submit",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "code": "malformed",
+        "retryable": false
+      }
+    },
+    {
+      "kind": "control_error",
+      "value": {
+        "schema": "wiki-hub.runtime-control-error/1",
+        "operation": "submit",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "code": "unsupported_schema",
+        "retryable": false
+      }
+    },
+    {
+      "kind": "control_error",
+      "value": {
+        "schema": "wiki-hub.runtime-control-error/1",
+        "operation": "submit",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "code": "bounds",
+        "retryable": false
+      }
+    },
+    {
+      "kind": "control_error",
+      "value": {
+        "schema": "wiki-hub.runtime-control-error/1",
+        "operation": "submit",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "code": "authority_denied",
+        "retryable": false
+      }
+    },
+    {
+      "kind": "control_error",
+      "value": {
+        "schema": "wiki-hub.runtime-control-error/1",
+        "operation": "submit",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "code": "admission_denied",
+        "retryable": false
+      }
+    },
+    {
+      "kind": "control_error",
+      "value": {
+        "schema": "wiki-hub.runtime-control-error/1",
+        "operation": "submit",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "code": "not_found",
+        "retryable": false
+      }
+    },
+    {
+      "kind": "control_error",
+      "value": {
+        "schema": "wiki-hub.runtime-control-error/1",
+        "operation": "submit",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "code": "stale_authority",
+        "retryable": false
+      }
+    },
+    {
+      "kind": "control_error",
+      "value": {
+        "schema": "wiki-hub.runtime-control-error/1",
+        "operation": "submit",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "code": "conflict",
+        "retryable": false
+      }
+    },
+    {
+      "kind": "control_error",
+      "value": {
+        "schema": "wiki-hub.runtime-control-error/1",
+        "operation": "submit",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "code": "cursor_invalid",
+        "retryable": false
+      }
+    },
+    {
+      "kind": "control_error",
+      "value": {
+        "schema": "wiki-hub.runtime-control-error/1",
+        "operation": "submit",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "code": "busy",
+        "retryable": true
+      }
+    },
+    {
+      "kind": "control_error",
+      "value": {
+        "schema": "wiki-hub.runtime-control-error/1",
+        "operation": "submit",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "code": "rate_limited",
+        "retryable": true
+      }
+    },
+    {
+      "kind": "control_error",
+      "value": {
+        "schema": "wiki-hub.runtime-control-error/1",
+        "operation": "submit",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "code": "unavailable",
+        "retryable": true
+      }
+    },
+    {
+      "kind": "control_error",
+      "value": {
+        "schema": "wiki-hub.runtime-control-error/1",
+        "operation": "submit",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "code": "store_full",
+        "retryable": true
+      }
+    },
+    {
+      "kind": "control_error",
+      "value": {
+        "schema": "wiki-hub.runtime-control-error/1",
+        "operation": "submit",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "code": "recovery_pending",
+        "retryable": true
+      }
+    },
+    {
+      "kind": "execute_request",
+      "value": {
+        "schema": "fleet-runtime.execute/1",
+        "operation": "start",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "conversation": "22222222222222222222222222222222",
+        "turn": "33333333333333333333333333333333",
+        "prompt": "Describe the synthetic example wiki.",
+        "capability": {
+          "schema": "fleet-runtime.inference-grant/1",
+          "capability_id": "44444444444444444444444444444444",
+          "token": "synthetic-000000000000000000000000000000000",
+          "audience": "hosted-claude-inference",
+          "runtime": "wr1",
+          "session": "aaaaaaaaaaaaaaaa",
+          "epoch": 2,
+          "generation": 7,
+          "conversation": "22222222222222222222222222222222",
+          "turn": "33333333333333333333333333333333",
+          "issued_at": 1805000000,
+          "expires_at": 1805000060,
+          "model": "claude-sonnet-4-6",
+          "api": "anthropic-messages",
+          "acceptance": {
+            "origin": {
+              "runtime": "wr1",
+              "session": "aaaaaaaaaaaaaaaa",
+              "epoch": 2,
+              "generation": 7
+            },
+            "accepted_at": 1805000000,
+            "deadline_at": 1805000900
+          }
+        },
+        "acceptance": {
+          "origin": {
+            "runtime": "wr1",
+            "session": "aaaaaaaaaaaaaaaa",
+            "epoch": 2,
+            "generation": 7
+          },
+          "accepted_at": 1805000000,
+          "deadline_at": 1805000900
+        }
+      }
+    },
+    {
+      "kind": "execute_request",
+      "value": {
+        "schema": "fleet-runtime.execute/1",
+        "operation": "status",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "conversation": "22222222222222222222222222222222",
+        "turn": "33333333333333333333333333333333"
+      }
+    },
+    {
+      "kind": "execute_request",
+      "value": {
+        "schema": "fleet-runtime.execute/1",
+        "operation": "events",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "conversation": "22222222222222222222222222222222",
+        "turn": "33333333333333333333333333333333",
+        "after_local": 0
+      }
+    },
+    {
+      "kind": "execute_request",
+      "value": {
+        "schema": "fleet-runtime.execute/1",
+        "operation": "cancel",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "conversation": "22222222222222222222222222222222",
+        "turn": "33333333333333333333333333333333"
+      }
+    },
+    {
+      "kind": "execute_result",
+      "value": {
+        "schema": "fleet-runtime.execute-result/1",
+        "operation": "start",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "conversation": "22222222222222222222222222222222",
+        "turn": "33333333333333333333333333333333",
+        "result": {
+          "conversation": "22222222222222222222222222222222",
+          "turn": "33333333333333333333333333333333",
+          "state": "accepted",
+          "reason": "none",
+          "acceptance": {
+            "origin": {
+              "runtime": "wr1",
+              "session": "aaaaaaaaaaaaaaaa",
+              "epoch": 2,
+              "generation": 7
+            },
+            "accepted_at": 1805000000,
+            "deadline_at": 1805000900
+          }
+        }
+      }
+    },
+    {
+      "kind": "execute_result",
+      "value": {
+        "schema": "fleet-runtime.execute-result/1",
+        "operation": "status",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "conversation": "22222222222222222222222222222222",
+        "turn": "33333333333333333333333333333333",
+        "result": {
+          "conversation": "22222222222222222222222222222222",
+          "turn": "33333333333333333333333333333333",
+          "state": "accepted",
+          "reason": "none",
+          "acceptance": {
+            "origin": {
+              "runtime": "wr1",
+              "session": "aaaaaaaaaaaaaaaa",
+              "epoch": 2,
+              "generation": 7
+            },
+            "accepted_at": 1805000000,
+            "deadline_at": 1805000900
+          }
+        }
+      }
+    },
+    {
+      "kind": "execute_result",
+      "value": {
+        "schema": "fleet-runtime.execute-result/1",
+        "operation": "events",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "conversation": "22222222222222222222222222222222",
+        "turn": "33333333333333333333333333333333",
+        "result": {
+          "events": [
+            {
+              "schema": "fleet-runtime.execution-event/1",
+              "conversation": "22222222222222222222222222222222",
+              "turn": "33333333333333333333333333333333",
+              "created_at": 1805000000,
+              "type": "state",
+              "payload": {
+                "state": "accepted",
+                "reason": "none"
+              },
+              "local_sequence": 1,
+              "acceptance": {
+                "origin": {
+                  "runtime": "wr1",
+                  "session": "aaaaaaaaaaaaaaaa",
+                  "epoch": 2,
+                  "generation": 7
+                },
+                "accepted_at": 1805000000,
+                "deadline_at": 1805000900
+              }
+            }
+          ],
+          "has_more": false,
+          "next_local": 1
+        }
+      }
+    },
+    {
+      "kind": "execute_result",
+      "value": {
+        "schema": "fleet-runtime.execute-result/1",
+        "operation": "cancel",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "conversation": "22222222222222222222222222222222",
+        "turn": "33333333333333333333333333333333",
+        "result": {
+          "acknowledged": true
+        }
+      }
+    },
+    {
+      "kind": "issue_request",
+      "value": {
+        "schema": "fleet-runtime.inference-issue/1",
+        "operation": "issue",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "conversation": "22222222222222222222222222222222",
+        "turn": "33333333333333333333333333333333",
+        "acceptance": {
+          "origin": {
+            "runtime": "wr1",
+            "session": "aaaaaaaaaaaaaaaa",
+            "epoch": 2,
+            "generation": 7
+          },
+          "accepted_at": 1805000000,
+          "deadline_at": 1805000900
+        }
+      }
+    },
+    {
+      "kind": "issue_result",
+      "value": {
+        "schema": "fleet-runtime.inference-result/1",
+        "operation": "issue",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "conversation": "22222222222222222222222222222222",
+        "turn": "33333333333333333333333333333333",
+        "result": {
+          "schema": "fleet-runtime.inference-grant/1",
+          "capability_id": "44444444444444444444444444444444",
+          "token": "synthetic-000000000000000000000000000000000",
+          "audience": "hosted-claude-inference",
+          "runtime": "wr1",
+          "session": "aaaaaaaaaaaaaaaa",
+          "epoch": 2,
+          "generation": 7,
+          "conversation": "22222222222222222222222222222222",
+          "turn": "33333333333333333333333333333333",
+          "issued_at": 1805000000,
+          "expires_at": 1805000060,
+          "model": "claude-sonnet-4-6",
+          "api": "anthropic-messages",
+          "acceptance": {
+            "origin": {
+              "runtime": "wr1",
+              "session": "aaaaaaaaaaaaaaaa",
+              "epoch": 2,
+              "generation": 7
+            },
+            "accepted_at": 1805000000,
+            "deadline_at": 1805000900
+          }
+        }
+      }
+    },
+    {
+      "kind": "issue_request",
+      "value": {
+        "schema": "fleet-runtime.inference-issue/1",
+        "operation": "renew",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "conversation": "22222222222222222222222222222222",
+        "turn": "33333333333333333333333333333333",
+        "capability_id": "44444444444444444444444444444444",
+        "acceptance": {
+          "origin": {
+            "runtime": "wr1",
+            "session": "aaaaaaaaaaaaaaaa",
+            "epoch": 2,
+            "generation": 7
+          },
+          "accepted_at": 1805000000,
+          "deadline_at": 1805000900
+        }
+      }
+    },
+    {
+      "kind": "issue_result",
+      "value": {
+        "schema": "fleet-runtime.inference-result/1",
+        "operation": "renew",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "conversation": "22222222222222222222222222222222",
+        "turn": "33333333333333333333333333333333",
+        "result": {
+          "schema": "fleet-runtime.inference-grant/1",
+          "capability_id": "44444444444444444444444444444444",
+          "token": "synthetic-000000000000000000000000000000000",
+          "audience": "hosted-claude-inference",
+          "runtime": "wr1",
+          "session": "aaaaaaaaaaaaaaaa",
+          "epoch": 2,
+          "generation": 7,
+          "conversation": "22222222222222222222222222222222",
+          "turn": "33333333333333333333333333333333",
+          "issued_at": 1805000000,
+          "expires_at": 1805000060,
+          "model": "claude-sonnet-4-6",
+          "api": "anthropic-messages",
+          "acceptance": {
+            "origin": {
+              "runtime": "wr1",
+              "session": "aaaaaaaaaaaaaaaa",
+              "epoch": 2,
+              "generation": 7
+            },
+            "accepted_at": 1805000000,
+            "deadline_at": 1805000900
+          }
+        }
+      }
+    },
+    {
+      "kind": "issue_request",
+      "value": {
+        "schema": "fleet-runtime.inference-issue/1",
+        "operation": "revoke",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "conversation": "22222222222222222222222222222222",
+        "turn": "33333333333333333333333333333333",
+        "capability_id": "44444444444444444444444444444444"
+      }
+    },
+    {
+      "kind": "issue_result",
+      "value": {
+        "schema": "fleet-runtime.inference-result/1",
+        "operation": "revoke",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "conversation": "22222222222222222222222222222222",
+        "turn": "33333333333333333333333333333333",
+        "result": {
+          "acknowledged": true
+        }
+      }
+    },
+    {
+      "kind": "execute_error",
+      "value": {
+        "schema": "fleet-runtime.execute-error/1",
+        "operation": "start",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "conversation": "22222222222222222222222222222222",
+        "turn": "33333333333333333333333333333333",
+        "code": "authority_denied",
+        "retryable": false
+      }
+    },
+    {
+      "kind": "issue_error",
+      "value": {
+        "schema": "fleet-runtime.inference-error/1",
+        "operation": "issue",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "conversation": "22222222222222222222222222222222",
+        "turn": "33333333333333333333333333333333",
+        "code": "authority_denied",
+        "retryable": false
+      }
+    },
+    {
+      "kind": "grant",
+      "value": {
+        "schema": "fleet-runtime.inference-grant/1",
+        "capability_id": "44444444444444444444444444444444",
+        "token": "synthetic-000000000000000000000000000000000",
+        "audience": "hosted-claude-inference",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "conversation": "22222222222222222222222222222222",
+        "turn": "33333333333333333333333333333333",
+        "issued_at": 1805000000,
+        "expires_at": 1805000060,
+        "model": "claude-sonnet-4-6",
+        "api": "anthropic-messages",
+        "acceptance": {
+          "origin": {
+            "runtime": "wr1",
+            "session": "aaaaaaaaaaaaaaaa",
+            "epoch": 2,
+            "generation": 7
+          },
+          "accepted_at": 1805000000,
+          "deadline_at": 1805000900
+        }
+      }
+    },
+    {
+      "kind": "desired",
+      "value": {
+        "schema": "wiki-hub.runtime-desired/2",
+        "runtime": "wr1",
+        "owner": {
+          "issuer": "https://identity.example.invalid",
+          "subject": "synthetic-person-a"
+        },
+        "profile": "wiki",
+        "epoch": 2,
+        "retiring_epochs": [
+          1
+        ],
+        "generation": 7,
+        "issued_at": 1805000000,
+        "expires_at": 1805000300,
+        "state": "running",
+        "group": {
+          "name": "wr1",
+          "gid": 800001
+        },
+        "account": {
+          "name": "ws2",
+          "uid": 900002
+        },
+        "workspaces": [
+          {
+            "session": "aaaaaaaaaaaaaaaa",
+            "wiki": "example-wiki",
+            "mode": "write"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "receipt",
+      "value": {
+        "schema": "fleet-runtime.receipt/2",
+        "runtime": "wr1",
+        "epoch": 2,
+        "applied_generation": 7,
+        "inspected_at": 1805000000,
+        "state": "running",
+        "container_absent": false,
+        "mount_client_absent": false,
+        "expiry_armed_until": 1805000300,
+        "reasons": []
+      }
+    },
+    {
+      "kind": "readiness",
+      "value": {
+        "schema": "fleet-runtime.control-ready/1",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "applied_generation": 7,
+        "observed_at": 1805000000,
+        "state": "ready",
+        "reason": "none"
+      }
+    },
+    {
+      "kind": "admission",
+      "value": {
+        "schema": "fleet-runtime.admission/1",
+        "mode": "acceptance",
+        "issued_at": 1805000000,
+        "expires_at": 1805003600,
+        "contract_revision": 5,
+        "fixtures_sha256": "7777777777777777777777777777777777777777777777777777777777777777",
+        "artifacts": {
+          "runtime_source": "1111111111111111111111111111111111111111",
+          "hub_source": "2222222222222222222222222222222222222222",
+          "infra_source": "3333333333333333333333333333333333333333",
+          "runtime_image": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+          "containing_image": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+          "runtime_image_check": "6666666666666666666666666666666666666666666666666666666666666666",
+          "storage_config_sha256": "9999999999999999999999999999999999999999999999999999999999999999"
+        },
+        "subjects": [
+          {
+            "issuer": "https://identity.example.invalid",
+            "subject": "synthetic-person-a"
+          },
+          {
+            "issuer": "https://identity.example.invalid",
+            "subject": "synthetic-person-b"
+          }
+        ],
+        "wikis": [
+          "example-wiki"
+        ],
+        "evidence": {}
+      }
+    },
+    {
+      "kind": "acceptance",
+      "value": {
+        "schema": "fleet-runtime.acceptance/1",
+        "contract_revision": 5,
+        "fixtures_sha256": "7777777777777777777777777777777777777777777777777777777777777777",
+        "artifacts": {
+          "runtime_source": "1111111111111111111111111111111111111111",
+          "hub_source": "2222222222222222222222222222222222222222",
+          "infra_source": "3333333333333333333333333333333333333333",
+          "runtime_image": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+          "containing_image": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+          "runtime_image_check": "6666666666666666666666666666666666666666666666666666666666666666",
+          "storage_config_sha256": "9999999999999999999999999999999999999999999999999999999999999999"
+        },
+        "subjects": [
+          {
+            "issuer": "https://identity.example.invalid",
+            "subject": "synthetic-person-a"
+          },
+          {
+            "issuer": "https://identity.example.invalid",
+            "subject": "synthetic-person-b"
+          }
+        ],
+        "wikis": [
+          "example-wiki"
+        ],
+        "installed_at": 1804999940,
+        "observed_at": 1805000000,
+        "checks": {
+          "isolation": {
+            "passed": true,
+            "evidence_sha256": "8888888888888888888888888888888888888888888888888888888888888888"
+          },
+          "inference": {
+            "passed": true,
+            "evidence_sha256": "8888888888888888888888888888888888888888888888888888888888888888"
+          },
+          "attribution": {
+            "passed": true,
+            "evidence_sha256": "8888888888888888888888888888888888888888888888888888888888888888"
+          },
+          "expiry": {
+            "passed": true,
+            "evidence_sha256": "8888888888888888888888888888888888888888888888888888888888888888"
+          },
+          "revocation": {
+            "passed": true,
+            "evidence_sha256": "8888888888888888888888888888888888888888888888888888888888888888"
+          },
+          "restart": {
+            "passed": true,
+            "evidence_sha256": "8888888888888888888888888888888888888888888888888888888888888888"
+          },
+          "recovery": {
+            "passed": true,
+            "evidence_sha256": "8888888888888888888888888888888888888888888888888888888888888888"
+          },
+          "storage": {
+            "passed": true,
+            "evidence_sha256": "8888888888888888888888888888888888888888888888888888888888888888"
+          },
+          "image": {
+            "passed": true,
+            "evidence_sha256": "8888888888888888888888888888888888888888888888888888888888888888"
+          },
+          "legacy_migration": {
+            "passed": true,
+            "evidence_sha256": "8888888888888888888888888888888888888888888888888888888888888888"
+          }
+        }
+      }
+    },
+    {
+      "kind": "storage_ready",
+      "value": {
+        "schema": "fleet-runtime.storage-ready/1",
+        "storage_config_sha256": "9999999999999999999999999999999999999999999999999999999999999999",
+        "observed_at": 1805000000,
+        "state": "ready",
+        "reason": "none",
+        "slots": [
+          {
+            "runtime": "wr1",
+            "owner": {
+              "issuer": "https://identity.example.invalid",
+              "subject": "synthetic-person-a"
+            },
+            "home": {
+              "filesystem_uuid": "00000000-0000-4000-8000-000000000001",
+              "uid": 1000001,
+              "hard_quota_bytes": 2147483648
+            },
+            "projection": {
+              "filesystem_uuid": "00000000-0000-4000-8000-000000000002",
+              "project_id": 1,
+              "hard_quota_bytes": 2147483648
+            }
+          }
+        ],
+        "stores": {
+          "broker": {
+            "filesystem_uuid": "00000000-0000-4000-8000-000000000003",
+            "project_id": 100001,
+            "hard_quota_bytes": 8589934592
+          },
+          "proxy": {
+            "filesystem_uuid": "00000000-0000-4000-8000-000000000003",
+            "project_id": 100002,
+            "hard_quota_bytes": 134217728
+          }
+        }
+      }
+    },
+    {
+      "kind": "execute_request",
+      "value": {
+        "schema": "fleet-runtime.execute/1",
+        "operation": "probe",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7
+      }
+    },
+    {
+      "kind": "issue_request",
+      "value": {
+        "schema": "fleet-runtime.inference-issue/1",
+        "operation": "probe",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7
+      }
+    },
+    {
+      "kind": "execute_result",
+      "value": {
+        "schema": "fleet-runtime.execute-result/1",
+        "operation": "probe",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "result": {
+          "ready": true
+        }
+      }
+    },
+    {
+      "kind": "issue_result",
+      "value": {
+        "schema": "fleet-runtime.inference-result/1",
+        "operation": "probe",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "result": {
+          "ready": true
+        }
+      }
+    },
+    {
+      "kind": "execute_request",
+      "value": {
+        "schema": "fleet-runtime.execute/1",
+        "operation": "refresh",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "conversation": "22222222222222222222222222222222",
+        "turn": "33333333333333333333333333333333",
+        "capability": {
+          "schema": "fleet-runtime.inference-grant/1",
+          "capability_id": "44444444444444444444444444444444",
+          "token": "synthetic-000000000000000000000000000000000",
+          "audience": "hosted-claude-inference",
+          "runtime": "wr1",
+          "session": "aaaaaaaaaaaaaaaa",
+          "epoch": 2,
+          "generation": 7,
+          "conversation": "22222222222222222222222222222222",
+          "turn": "33333333333333333333333333333333",
+          "issued_at": 1805000000,
+          "expires_at": 1805000060,
+          "model": "claude-sonnet-4-6",
+          "api": "anthropic-messages",
+          "acceptance": {
+            "origin": {
+              "runtime": "wr1",
+              "session": "aaaaaaaaaaaaaaaa",
+              "epoch": 2,
+              "generation": 7
+            },
+            "accepted_at": 1805000000,
+            "deadline_at": 1805000900
+          }
+        },
+        "acceptance": {
+          "origin": {
+            "runtime": "wr1",
+            "session": "aaaaaaaaaaaaaaaa",
+            "epoch": 2,
+            "generation": 7
+          },
+          "accepted_at": 1805000000,
+          "deadline_at": 1805000900
+        }
+      }
+    },
+    {
+      "kind": "execute_result",
+      "value": {
+        "schema": "fleet-runtime.execute-result/1",
+        "operation": "refresh",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "conversation": "22222222222222222222222222222222",
+        "turn": "33333333333333333333333333333333",
+        "result": {
+          "acknowledged": true
+        }
+      }
+    },
+    {
+      "kind": "activation_manifest",
+      "value": {
+        "schema": "fleet-runtime.activation-manifest/1",
+        "state": "active",
+        "activated_at": 1805000000,
+        "initial_admission": {
+          "schema": "fleet-runtime.admission/1",
+          "mode": "general",
+          "issued_at": 1805000000,
+          "expires_at": 1805003600,
+          "contract_revision": 5,
+          "fixtures_sha256": "7777777777777777777777777777777777777777777777777777777777777777",
+          "artifacts": {
+            "runtime_source": "1111111111111111111111111111111111111111",
+            "hub_source": "2222222222222222222222222222222222222222",
+            "infra_source": "3333333333333333333333333333333333333333",
+            "runtime_image": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+            "containing_image": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+            "runtime_image_check": "6666666666666666666666666666666666666666666666666666666666666666",
+            "storage_config_sha256": "9999999999999999999999999999999999999999999999999999999999999999"
+          },
+          "subjects": [
+            {
+              "issuer": "https://identity.example.invalid",
+              "subject": "synthetic-person-a"
+            },
+            {
+              "issuer": "https://identity.example.invalid",
+              "subject": "synthetic-person-b"
+            }
+          ],
+          "wikis": [
+            "example-wiki"
+          ],
+          "evidence": {
+            "isolation": "8888888888888888888888888888888888888888888888888888888888888888",
+            "inference": "8888888888888888888888888888888888888888888888888888888888888888",
+            "attribution": "8888888888888888888888888888888888888888888888888888888888888888",
+            "expiry": "8888888888888888888888888888888888888888888888888888888888888888",
+            "revocation": "8888888888888888888888888888888888888888888888888888888888888888",
+            "restart": "8888888888888888888888888888888888888888888888888888888888888888",
+            "recovery": "8888888888888888888888888888888888888888888888888888888888888888",
+            "storage": "8888888888888888888888888888888888888888888888888888888888888888",
+            "image": "8888888888888888888888888888888888888888888888888888888888888888",
+            "legacy_migration": "8888888888888888888888888888888888888888888888888888888888888888"
+          }
+        },
+        "activation_receipt_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "kind": "desired",
+      "name": "withdrawn_current_authority",
+      "value": {
+        "schema": "wiki-hub.runtime-desired/2",
+        "runtime": "wr1",
+        "owner": {
+          "issuer": "https://identity.example.invalid",
+          "subject": "synthetic-person-a"
+        },
+        "profile": "wiki",
+        "epoch": 3,
+        "retiring_epochs": [
+          1,
+          2
+        ],
+        "generation": 8,
+        "issued_at": 1805000000,
+        "expires_at": 1805000300,
+        "state": "stopped",
+        "group": {
+          "name": "wr1",
+          "gid": 800001
+        },
+        "account": null,
+        "workspaces": []
+      }
+    },
+    {
+      "kind": "control_request",
+      "name": "cleanup_after_current_epoch_advanced",
+      "value": {
+        "schema": "wiki-hub.runtime-control/1",
+        "operation": "cancel",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 3,
+        "generation": 8,
+        "conversation": "22222222222222222222222222222222",
+        "turn": "33333333333333333333333333333333"
+      }
+    },
+    {
+      "name": "accepted_generation7_dispatch_generation8",
+      "kind": "execute_request",
+      "value": {
+        "schema": "fleet-runtime.execute/1",
+        "operation": "start",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 8,
+        "conversation": "22222222222222222222222222222222",
+        "turn": "33333333333333333333333333333333",
+        "prompt": "Describe the synthetic example wiki.",
+        "capability": {
+          "schema": "fleet-runtime.inference-grant/1",
+          "capability_id": "44444444444444444444444444444444",
+          "token": "synthetic-000000000000000000000000000000000",
+          "audience": "hosted-claude-inference",
+          "runtime": "wr1",
+          "session": "aaaaaaaaaaaaaaaa",
+          "epoch": 2,
+          "generation": 8,
+          "conversation": "22222222222222222222222222222222",
+          "turn": "33333333333333333333333333333333",
+          "issued_at": 1805000000,
+          "expires_at": 1805000060,
+          "model": "claude-sonnet-4-6",
+          "api": "anthropic-messages",
+          "acceptance": {
+            "origin": {
+              "runtime": "wr1",
+              "session": "aaaaaaaaaaaaaaaa",
+              "epoch": 2,
+              "generation": 7
+            },
+            "accepted_at": 1805000000,
+            "deadline_at": 1805000900
+          }
+        },
+        "acceptance": {
+          "origin": {
+            "runtime": "wr1",
+            "session": "aaaaaaaaaaaaaaaa",
+            "epoch": 2,
+            "generation": 7
+          },
+          "accepted_at": 1805000000,
+          "deadline_at": 1805000900
+        }
+      }
+    },
+    {
+      "name": "grant_for_current8_preserves_acceptance7",
+      "kind": "issue_request",
+      "value": {
+        "schema": "fleet-runtime.inference-issue/1",
+        "operation": "issue",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 8,
+        "conversation": "22222222222222222222222222222222",
+        "turn": "33333333333333333333333333333333",
+        "acceptance": {
+          "origin": {
+            "runtime": "wr1",
+            "session": "aaaaaaaaaaaaaaaa",
+            "epoch": 2,
+            "generation": 7
+          },
+          "accepted_at": 1805000000,
+          "deadline_at": 1805000900
+        }
+      }
+    },
+    {
+      "kind": "control_request",
+      "name": "explicit_new_model_context",
+      "value": {
+        "schema": "wiki-hub.runtime-control/1",
+        "operation": "open",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "new_conversation": true
+      }
+    },
+    {
+      "kind": "batch",
+      "name": "two_turn_global_cursor_with_recovery",
+      "value": {
+        "events": [
+          {
+            "schema": "wiki-hub.runtime-event/1",
+            "conversation": "22222222222222222222222222222222",
+            "turn": "33333333333333333333333333333333",
+            "acceptance": {
+              "origin": {
+                "runtime": "wr1",
+                "session": "aaaaaaaaaaaaaaaa",
+                "epoch": 2,
+                "generation": 7
+              },
+              "accepted_at": 1805000000,
+              "deadline_at": 1805000900
+            },
+            "sequence": 1,
+            "created_at": 1805000000,
+            "type": "state",
+            "payload": {
+              "state": "accepted",
+              "reason": "none"
+            }
+          },
+          {
+            "schema": "wiki-hub.runtime-event/1",
+            "conversation": "22222222222222222222222222222222",
+            "turn": "33333333333333333333333333333333",
+            "acceptance": {
+              "origin": {
+                "runtime": "wr1",
+                "session": "aaaaaaaaaaaaaaaa",
+                "epoch": 2,
+                "generation": 7
+              },
+              "accepted_at": 1805000000,
+              "deadline_at": 1805000900
+            },
+            "sequence": 2,
+            "created_at": 1805000000,
+            "type": "state",
+            "payload": {
+              "state": "running",
+              "reason": "none"
+            }
+          },
+          {
+            "schema": "wiki-hub.runtime-event/1",
+            "conversation": "22222222222222222222222222222222",
+            "turn": "33333333333333333333333333333333",
+            "acceptance": {
+              "origin": {
+                "runtime": "wr1",
+                "session": "aaaaaaaaaaaaaaaa",
+                "epoch": 2,
+                "generation": 7
+              },
+              "accepted_at": 1805000000,
+              "deadline_at": 1805000900
+            },
+            "sequence": 3,
+            "created_at": 1805000000,
+            "type": "state",
+            "payload": {
+              "state": "uncertain",
+              "reason": "dispatch_unknown"
+            }
+          },
+          {
+            "schema": "wiki-hub.runtime-event/1",
+            "conversation": "22222222222222222222222222222222",
+            "turn": "55555555555555555555555555555555",
+            "acceptance": {
+              "origin": {
+                "runtime": "wr1",
+                "session": "aaaaaaaaaaaaaaaa",
+                "epoch": 2,
+                "generation": 7
+              },
+              "accepted_at": 1805000001,
+              "deadline_at": 1805000901
+            },
+            "sequence": 4,
+            "created_at": 1805000000,
+            "type": "state",
+            "payload": {
+              "state": "accepted",
+              "reason": "none"
+            }
+          },
+          {
+            "schema": "wiki-hub.runtime-event/1",
+            "conversation": "22222222222222222222222222222222",
+            "turn": "55555555555555555555555555555555",
+            "acceptance": {
+              "origin": {
+                "runtime": "wr1",
+                "session": "aaaaaaaaaaaaaaaa",
+                "epoch": 2,
+                "generation": 7
+              },
+              "accepted_at": 1805000001,
+              "deadline_at": 1805000901
+            },
+            "sequence": 5,
+            "created_at": 1805000000,
+            "type": "state",
+            "payload": {
+              "state": "running",
+              "reason": "none"
+            }
+          },
+          {
+            "schema": "wiki-hub.runtime-event/1",
+            "conversation": "22222222222222222222222222222222",
+            "turn": "55555555555555555555555555555555",
+            "acceptance": {
+              "origin": {
+                "runtime": "wr1",
+                "session": "aaaaaaaaaaaaaaaa",
+                "epoch": 2,
+                "generation": 7
+              },
+              "accepted_at": 1805000001,
+              "deadline_at": 1805000901
+            },
+            "sequence": 6,
+            "created_at": 1805000001,
+            "type": "text",
+            "payload": {
+              "text": "Synthetic second turn."
+            }
+          },
+          {
+            "schema": "wiki-hub.runtime-event/1",
+            "conversation": "22222222222222222222222222222222",
+            "turn": "55555555555555555555555555555555",
+            "acceptance": {
+              "origin": {
+                "runtime": "wr1",
+                "session": "aaaaaaaaaaaaaaaa",
+                "epoch": 2,
+                "generation": 7
+              },
+              "accepted_at": 1805000001,
+              "deadline_at": 1805000901
+            },
+            "sequence": 7,
+            "created_at": 1805000000,
+            "type": "state",
+            "payload": {
+              "state": "completed",
+              "reason": "none"
+            }
+          }
+        ],
+        "next": 7,
+        "has_more": false
+      }
+    },
+    {
+      "kind": "execution_batch",
+      "name": "second_turn_local_cursor_after1",
+      "value": {
+        "events": [
+          {
+            "schema": "fleet-runtime.execution-event/1",
+            "conversation": "22222222222222222222222222222222",
+            "turn": "55555555555555555555555555555555",
+            "acceptance": {
+              "origin": {
+                "runtime": "wr1",
+                "session": "aaaaaaaaaaaaaaaa",
+                "epoch": 2,
+                "generation": 7
+              },
+              "accepted_at": 1805000001,
+              "deadline_at": 1805000901
+            },
+            "created_at": 1805000001,
+            "type": "text",
+            "payload": {
+              "text": "Synthetic second turn."
+            },
+            "local_sequence": 2
+          },
+          {
+            "schema": "fleet-runtime.execution-event/1",
+            "conversation": "22222222222222222222222222222222",
+            "turn": "55555555555555555555555555555555",
+            "acceptance": {
+              "origin": {
+                "runtime": "wr1",
+                "session": "aaaaaaaaaaaaaaaa",
+                "epoch": 2,
+                "generation": 7
+              },
+              "accepted_at": 1805000001,
+              "deadline_at": 1805000901
+            },
+            "created_at": 1805000000,
+            "type": "state",
+            "payload": {
+              "state": "completed",
+              "reason": "none"
+            },
+            "local_sequence": 3
+          }
+        ],
+        "next_local": 3,
+        "has_more": false
+      }
+    },
+    {
+      "name": "old_context_duplicate_submit_conflict",
+      "kind": "control_error",
+      "value": {
+        "schema": "wiki-hub.runtime-control-error/1",
+        "operation": "submit",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 3,
+        "generation": 8,
+        "code": "conflict",
+        "retryable": false
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "unknown_field",
+      "kind": "control_request",
+      "value": {
+        "schema": "wiki-hub.runtime-control/1",
+        "operation": "open",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "owner": {
+          "issuer": "https://identity.example.invalid",
+          "subject": "synthetic-person-a"
+        },
+        "new_conversation": false
+      }
+    },
+    {
+      "name": "unknown_version",
+      "kind": "control_request",
+      "value": {
+        "schema": "wiki-hub.runtime-control/99",
+        "operation": "open",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7
+      }
+    },
+    {
+      "name": "operator_record_id",
+      "kind": "control_request",
+      "value": {
+        "schema": "wiki-hub.runtime-control/1",
+        "operation": "open",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "operator-record",
+        "epoch": 2,
+        "generation": 7,
+        "new_conversation": false
+      }
+    },
+    {
+      "name": "boolean_epoch",
+      "kind": "control_request",
+      "value": {
+        "schema": "wiki-hub.runtime-control/1",
+        "operation": "open",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": true,
+        "generation": 7,
+        "new_conversation": false
+      }
+    },
+    {
+      "name": "legacy_receipt",
+      "kind": "receipt",
+      "value": {
+        "schema": "fleet-runtime.receipt/1",
+        "runtime": "wr1",
+        "epoch": 2,
+        "applied_generation": 7,
+        "inspected_at": 1805000000,
+        "state": "running",
+        "container_absent": false,
+        "mount_client_absent": false,
+        "expiry_armed_until": 1805000300,
+        "reasons": [],
+        "attach": {}
+      }
+    },
+    {
+      "name": "capability_wrong_model",
+      "kind": "grant",
+      "value": {
+        "schema": "fleet-runtime.inference-grant/1",
+        "capability_id": "44444444444444444444444444444444",
+        "token": "synthetic-000000000000000000000000000000000",
+        "audience": "hosted-claude-inference",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "conversation": "22222222222222222222222222222222",
+        "turn": "33333333333333333333333333333333",
+        "issued_at": 1805000000,
+        "expires_at": 1805000060,
+        "model": "arbitrary-model",
+        "api": "anthropic-messages",
+        "acceptance": {
+          "origin": {
+            "runtime": "wr1",
+            "session": "aaaaaaaaaaaaaaaa",
+            "epoch": 2,
+            "generation": 7
+          },
+          "accepted_at": 1805000000,
+          "deadline_at": 1805000900
+        }
+      }
+    },
+    {
+      "name": "negative_cursor",
+      "kind": "control_request",
+      "value": {
+        "schema": "wiki-hub.runtime-control/1",
+        "operation": "events",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "conversation": "22222222222222222222222222222222",
+        "after": -1
+      }
+    },
+    {
+      "name": "missing_acceptance_start",
+      "kind": "execute_request",
+      "value": {
+        "schema": "fleet-runtime.execute/1",
+        "operation": "start",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 8,
+        "conversation": "22222222222222222222222222222222",
+        "turn": "33333333333333333333333333333333",
+        "prompt": "Describe the synthetic example wiki.",
+        "capability": {
+          "schema": "fleet-runtime.inference-grant/1",
+          "capability_id": "44444444444444444444444444444444",
+          "token": "synthetic-000000000000000000000000000000000",
+          "audience": "hosted-claude-inference",
+          "runtime": "wr1",
+          "session": "aaaaaaaaaaaaaaaa",
+          "epoch": 2,
+          "generation": 8,
+          "conversation": "22222222222222222222222222222222",
+          "turn": "33333333333333333333333333333333",
+          "issued_at": 1805000000,
+          "expires_at": 1805000060,
+          "model": "claude-sonnet-4-6",
+          "api": "anthropic-messages",
+          "acceptance": {
+            "origin": {
+              "runtime": "wr1",
+              "session": "aaaaaaaaaaaaaaaa",
+              "epoch": 2,
+              "generation": 7
+            },
+            "accepted_at": 1805000000,
+            "deadline_at": 1805000900
+          }
+        }
+      }
+    },
+    {
+      "name": "missing_acceptance_issue",
+      "kind": "issue_request",
+      "value": {
+        "schema": "fleet-runtime.inference-issue/1",
+        "operation": "issue",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 8,
+        "conversation": "22222222222222222222222222222222",
+        "turn": "33333333333333333333333333333333"
+      }
+    },
+    {
+      "name": "global_cursor_sent_to_execution",
+      "kind": "execute_request",
+      "value": {
+        "schema": "fleet-runtime.execute/1",
+        "operation": "events",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "conversation": "22222222222222222222222222222222",
+        "turn": "33333333333333333333333333333333",
+        "after_local": 0,
+        "after": 0
+      }
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "dedup_across_renewal",
+      "steps": [
+        "submit request1 promptA at epoch2 generation7 -> turn3 accepted",
+        "same request1 promptA at epoch2 generation8 -> same turn3; no dispatch",
+        "same request1 promptB -> conflict",
+        "same request1 promptA after epoch3 restart -> conflict; no dispatch; inspect retained turn3 only through authorized status/events"
+      ]
+    },
+    {
+      "name": "concurrent_submit",
+      "steps": [
+        "two submit request1 promptA race -> one durable turn and one start",
+        "different request2 while active -> busy; no foreign session metadata"
+      ]
+    },
+    {
+      "name": "unknown_dispatch",
+      "steps": [
+        "commit dispatch intent",
+        "runtime starts; response lost",
+        "query exact turn; never resend start",
+        "unknown process -> uncertain; revoke grant; no new work until fenced"
+      ]
+    },
+    {
+      "name": "current_access",
+      "steps": [
+        "event request authorized",
+        "await broker batch",
+        "membership revoked during await",
+        "Hub denies; no bytes/cursor/turn metadata; browser clears late content",
+        "owner cancel/stop returns acknowledged only"
+      ]
+    },
+    {
+      "name": "independent_lifecycle",
+      "steps": [
+        "broker readiness ready; guard receipt stale -> no controls",
+        "old receipt/1 absent -> no closure",
+        "unconfirmed start plus fresh engine/mount absent -> pending",
+        "guard observes fenced operation and fresh absence -> receipt/2 absent"
+      ]
+    },
+    {
+      "name": "bounds",
+      "steps": [
+        "65537 UTF-8 prompt bytes -> bounds before dispatch",
+        "serialized event >16384 -> split before commit",
+        "batch events array >262144 -> next batch without loss",
+        "session remaining <1MiB terminal reserve -> store_full before dispatch",
+        "turn deadline900s/output8MiB -> explicit terminal; retain partial output"
+      ]
+    },
+    {
+      "name": "capability_revocation",
+      "steps": [
+        "issue grant until min(now+60,desired expiry,admission expiry)",
+        "renew at30s -> old revoked; same turn no replay",
+        "desired expires during upstream stream -> abort bytes",
+        "proxy restart -> all old grants revoked"
+      ]
+    },
+    {
+      "name": "admission",
+      "steps": [
+        "disabled admission -> no ensure/renew/issue",
+        "acceptance subject or wiki outside allowlist -> denied",
+        "artifact/fixture hash mismatch -> denied",
+        "general missing acceptance check -> denied",
+        "admission expires -> independent expiry and inference revoke; preserve state"
+      ]
+    },
+    {
+      "name": "cleanup_after_withdraw",
+      "steps": [
+        "record immutable ownerA/runtime wr1/session aaaaaaaaaaaaaaaa binding in epoch2 generation7",
+        "Hub withdraws session, writes stopped desired workspaces[] epoch3 generation8",
+        "verified ownerA cancel or stop uses prior binding; revoke only its prior grants/turns",
+        "no content/readiness/authority needed; public reply acknowledged only",
+        "ownerB or unknown binding produces same acknowledgement and no cleanup",
+        "old turn response never exposes transcript, state or turn identifier"
+      ]
+    },
+    {
+      "name": "same_epoch_wiki_addition",
+      "steps": [
+        "existing epoch2 generation7 wiki example-wiki stays running",
+        "Hub commits enlarged authoritative scope plus exposure intent BEFORE first materialization/ACL exposure",
+        "qualified Hub copies second-wiki under same wr1 project; sets current Samba ACL",
+        "desired epoch2 generation8 adds hosted session bbbbbbbbbbbbbbbb wiki second-wiki",
+        "guard arms generation8 and atomically writes config8 under fixed directory mount",
+        "server CIFS view adds authorized wiki without extra host/container bind",
+        "runtime probe for new session checks config8 and actual CIFS path",
+        "until fresh running receipt8 and probe8 agree new session readiness unavailable",
+        "existing turn is never re-dispatched; no Docker exec/mount-update API"
+      ]
+    },
+    {
+      "name": "admission_refresh",
+      "steps": [
+        "installed immutable active manifest binds initial general admission2 and initial activation receipt",
+        "hourly root refresher confirms identical installed artifacts/config/allowlists/evidence",
+        "only issued_at/expires_at advance to now/now+7200",
+        "acceptance/disabled/stopped manifest cannot auto-renew",
+        "changed artifact or expanded allowlist refuses renewal",
+        "refresher failure lapses closed; expiry blocks inference and retires runtime"
+      ]
+    },
+    {
+      "name": "global_store_quota",
+      "steps": [
+        "guard observes actual broker8GiB and proxy128MiB hard project quota including journals",
+        "missing/unbounded/changed quota invalidates storage receipt",
+        "store approaches1MiB reserve -> stop new dispatch/issue; retain content",
+        "terminal/revocation writes use reserve; failure closes readiness and inference"
+      ]
+    },
+    {
+      "name": "event_origin_binding",
+      "steps": [
+        "durable turn origin wr1/session aaaaaaaaaaaaaaaa/epoch2/generation7",
+        "runtime event with different session/conversation/turn/origin -> reject and mark unavailable",
+        "same historical origin at current generation8 is retained as provenance only",
+        "Hub batch envelope must match current generation8 and current human access before content return"
+      ]
+    },
+    {
+      "name": "epoch_home_quarantine",
+      "steps": [
+        "epoch2 has wikis A and B; prior model home/history may contain content of both",
+        "A is revoked; Hub advances to epoch3 authorized only for B",
+        "guard fences epoch2 engine/mount absence before new start",
+        "old epoch2 home remains outside new model mount and root-protected parent",
+        "epoch3 binds a new empty home; no old CLI session is resumed or copied",
+        "old home artifacts stay sealed without an export path; only Hub-accessible retained projections/transcripts may be read after current full-scope checks",
+        "new epoch3 B turn cannot read epoch2 A history/copies by guessed paths/symlinks"
+      ]
+    },
+    {
+      "name": "acceptance_context_across_renewal",
+      "steps": [
+        "broker accepts turn at time1805000000 epoch2 generation7; immutable deadline1805000900",
+        "authority renews to generation8 before dispatch",
+        "issuer receives current generation8 plus acceptance origin7/time/deadline, persists equality",
+        "start current generation8 plus identical acceptance7 and grant8 -> allowed if same epoch/session and time before deadline",
+        "runtime event carries acceptance7; refresh current generation9 keeps same immutable acceptance/deadline",
+        "changing origin/time/deadline on issue/refresh conflicts; no execution",
+        "at absolute deadline runtime cancels and proxy aborts; renewal never restarts900s"
+      ]
+    },
+    {
+      "name": "separate_cursor_domains",
+      "steps": [
+        "broker accepts turnX: conversation sequence1 accepted, source=broker",
+        "runtime turnX local1 running -> broker sequence2, durable mapping(X,1)->2",
+        "runtime unreachable; broker sequence3 uncertain, source=broker, no runtime local cursor invented",
+        "late runtime X output after terminal is not exposed or appended to conversation",
+        "explicit new turnY accepted -> broker sequence4",
+        "runtime Y local1 running -> broker sequence5; local2 text -> broker sequence6; local3 completed -> broker sequence7",
+        "runtime polls use after_local and next_local per turn; Hub polls use after/next conversation sequence",
+        "re-fetch Y local1 identical -> existing mapping5, no duplicate; changed payload at Y local1 -> recovery_pending"
+      ]
+    },
+    {
+      "name": "issuer_and_capability_framing",
+      "steps": [
+        "issuer socket uses same bounded HTTP1.1 POST/control one-connection policy and total10s deadline",
+        "only inference hop Authorization: Bearer <43-char-base64url-token> accepted",
+        "runtime loopback bridge replaces CLI synthetic auth with its in-memory turn capability",
+        "duplicate/missing/conflicting auth refuses before proxy reads request content/upstream dispatch",
+        "all model-supplied upstream credentials and attribution are stripped"
+      ]
+    },
+    {
+      "name": "cross_wiki_retained_projection",
+      "steps": [
+        "epoch2 authorized wikis A+B; B conversation/edit may contain bytes copied from A",
+        "Hub retained epoch scope union[A,B] never shrinks",
+        "A revoked -> epoch3 B-only; both old model home and unpublished B projection quarantined after writer fence",
+        "B active projection rematerialized from current authorized wiki source, not old unpublished files",
+        "B historical event/preview/download whose origin scope[A,B] fails current A permission -> no content or cursor advance",
+        "owner can explicitly open a fresh empty epoch3 conversation, then perform B work",
+        "all old unpublished originals/inodes remain quota-bounded and retained for later authorized recovery"
+      ]
+    },
+    {
+      "name": "explicit_context_reset",
+      "steps": [
+        "conversation2 belongs context_epoch2; epoch3 has clean home",
+        "authorized historical status may show retained context_epoch2 only if full epoch2 wiki scope remains allowed",
+        "submit to context_epoch2 under current3 conflicts before dispatch",
+        "owner open new_conversation=true creates distinct context_epoch3 empty conversation",
+        "no old transcript, native credential or CLI home automatically enters new context"
+      ]
+    },
+    {
+      "name": "quota_preserving_quarantine",
+      "steps": [
+        "old e2 home/files UID1000001 charged to wr1 home hard quota",
+        "root-owned0700 ancestry outside new e3 mount quarantines original files WITHOUT chown",
+        "e3 empty active home shares same per-person quota; no independent fresh budget",
+        "archive/copy/rename preserves project identity/inodes/original custody; quota-full refuses new start",
+        "old original bytes/inodes still counted and never model-visible"
+      ]
+    },
+    {
+      "name": "staged_epoch_reset_without_lock_recursion",
+      "steps": [
+        "access callback under one wiki access/drive lock records runtime targetepoch3 transition intent; no second wiki lock",
+        "persist prior epoch2 scope union and stopped desired3 retiring[2] before any model permit",
+        "reconciler releases workspace lock before per-wiki filesystem operations",
+        "fresh guard2 engine/mount absence plus held-client/file-account writer closure -> archive_pending",
+        "preserve continuing B tree in same-project retained area with full epoch2 scope; no auto-_unpark",
+        "materialize B from CURRENT authorized immutable source, verify and checkpoint",
+        "repeat for every continuing wiki; partial restart resumes without overwrite/delete",
+        "only all verified -> ready, running desired3 newer generation, then control readiness",
+        "publication checks full epoch3 scope and target write after awaits; old cached B mode cannot publish epoch2 bytes"
+      ]
+    },
+    {
+      "name": "scope_commit_before_any_exposure",
+      "steps": [
+        "epoch2 running A; current human/admission/storage checks allow adding B",
+        "Hub durably commits epoch scope union[A,B] and exposure intent BEFORE materialize, visible rename or ACL",
+        "held CIFS client may read B after ACL but before desired; full epoch scope already includes B",
+        "crash before desired emission -> authoritative Hub union still[A,B], guard-local observed union[A] is incomplete audit data only",
+        "restart reconciles exposure intent without dropping B; no reliance on mutable session epochs",
+        "old epoch closure plus reconciled intents marks authoritative historical scope complete",
+        "retained A-session history derived during exposure requires current A+B read/copy; missing/incomplete scope denies"
+      ]
+    },
+    {
+      "name": "sealed_home_no_export",
+      "steps": [
+        "e2 files keep runtime UID quota charge behind root0700 parent outside e3 bind",
+        "Hub1001/broker1502 cannot traverse old model home",
+        "no home preview/download/adoption/export API exists; no ACL/chown/raw bind workaround",
+        "only Hub-accessible projection buffers and broker transcript data may use explicit current full-scope preview/adoption checks",
+        "sealed home originals remain preserved and acceptance never assumes Hub can read them"
+      ]
+    }
+  ],
+  "framing_cases": [
+    {
+      "name": "unknown_operation",
+      "hop": "control",
+      "request": {
+        "schema": "wiki-hub.runtime-control/1",
+        "operation": "frobnicate",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "new_conversation": false
+      },
+      "http_status": 400,
+      "response_body": ""
+    },
+    {
+      "name": "missing_request_id",
+      "hop": "control",
+      "request": {
+        "schema": "wiki-hub.runtime-control/1",
+        "operation": "open",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "new_conversation": false
+      },
+      "http_status": 400,
+      "response_body": ""
+    },
+    {
+      "name": "invalid_epoch_type",
+      "hop": "control",
+      "request": {
+        "schema": "wiki-hub.runtime-control/1",
+        "operation": "open",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": true,
+        "generation": 7,
+        "new_conversation": false
+      },
+      "http_status": 400,
+      "response_body": ""
+    },
+    {
+      "name": "unsupported_version_valid_binding",
+      "hop": "control",
+      "request": {
+        "schema": "wiki-hub.runtime-control/99",
+        "operation": "open",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "new_conversation": false
+      },
+      "http_status": 400,
+      "response_schema": "wiki-hub.runtime-control-error/1",
+      "code": "unsupported_schema"
+    },
+    {
+      "name": "issuer_missing_request_id",
+      "hop": "issuer",
+      "request": {
+        "schema": "fleet-runtime.inference-issue/1",
+        "operation": "issue",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7,
+        "conversation": "22222222222222222222222222222222",
+        "turn": "33333333333333333333333333333333",
+        "acceptance": {
+          "origin": {
+            "runtime": "wr1",
+            "session": "aaaaaaaaaaaaaaaa",
+            "epoch": 2,
+            "generation": 7
+          },
+          "accepted_at": 1805000000,
+          "deadline_at": 1805000900
+        }
+      },
+      "http_status": 400,
+      "response_body": ""
+    },
+    {
+      "name": "execute_unknown_operation",
+      "hop": "execute",
+      "request": {
+        "schema": "fleet-runtime.execute/1",
+        "operation": "frobnicate",
+        "request_id": "11111111111111111111111111111111",
+        "runtime": "wr1",
+        "session": "aaaaaaaaaaaaaaaa",
+        "epoch": 2,
+        "generation": 7
+      },
+      "http_status": 400,
+      "response_body": ""
+    },
+    {
+      "name": "missing_capability_authorization",
+      "hop": "inference",
+      "headers": [],
+      "http_status": 401,
+      "response_body": ""
+    },
+    {
+      "name": "duplicate_authorization",
+      "hop": "inference",
+      "headers": [
+        [
+          "Authorization",
+          "Bearer synthetic-000000000000000000000000000000000"
+        ],
+        [
+          "Authorization",
+          "Bearer synthetic-000000000000000000000000000000000"
+        ]
+      ],
+      "http_status": 400,
+      "response_body": ""
+    },
+    {
+      "name": "conflicting_api_key",
+      "hop": "inference",
+      "headers": [
+        [
+          "Authorization",
+          "Bearer synthetic-000000000000000000000000000000000"
+        ],
+        [
+          "x-api-key",
+          "synthetic-not-a-key"
+        ]
+      ],
+      "http_status": 400,
+      "response_body": ""
+    }
+  ],
+  "cursor_mapping": [
+    {
+      "turn": "33333333333333333333333333333333",
+      "local_sequence": 1,
+      "conversation_sequence": 2
+    },
+    {
+      "turn": "55555555555555555555555555555555",
+      "local_sequence": 1,
+      "conversation_sequence": 5
+    },
+    {
+      "turn": "55555555555555555555555555555555",
+      "local_sequence": 2,
+      "conversation_sequence": 6
+    },
+    {
+      "turn": "55555555555555555555555555555555",
+      "local_sequence": 3,
+      "conversation_sequence": 7
+    }
+  ]
+}

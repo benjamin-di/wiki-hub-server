@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Connect' if action == 'connect' else 'Disconnect' }} your Windows PC · Wiki Hub{% endblock %}
+{% block content %}
+<div class="drive-setup">
+  <a class="back" href="/connections">← Connections</a>
+  <section class="drive-hero" aria-labelledby="drive-heading">
+    <div>
+      <p class="eyebrow">Wiki Hub for Windows</p>
+      <h1 id="drive-heading">{% if action == 'connect' %}Your wikis.<br>In Explorer.{% else %}Disconnect this PC.{% endif %}</h1>
+      <p class="lead">{% if action == 'connect' %}Open your wikis alongside your other files. Sign in with your usual account; your current access comes with you.{% else %}Remove this computer’s Wiki drive mappings and saved login, and request revocation of its drive access.{% endif %}</p>
+      <a class="button primary drive-download" id="drive-download" href="/drive/windows?format=launcher&amp;action={{ action }}" download="Wiki-{{ action.title() }}.cmd">Download {{ 'for Windows' if action == 'connect' else 'disconnect helper' }} <span aria-hidden="true">↓</span></a>
+      <p class="help">No install · No administrator access · Windows PowerShell 5.1 or later</p>
+      <p class="help drive-server">From <strong>{{ server }}</strong></p>
+      <p class="status" id="drive-download-status" role="status" aria-live="polite"></p>
+    </div>
+    {% if action == 'connect' %}<div class="drive-preview" aria-hidden="true"><div class="drive-window-bar"><span></span><span></span><span></span></div><div class="drive-window-body"><svg class="drive-folder" width="54" height="44" viewBox="0 0 54 44" fill="none"><path d="M3 10a5 5 0 0 1 5-5h12l6 6h20a5 5 0 0 1 5 5v19a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5V10Z" fill="currentColor" opacity=".2"/><path d="M3 20a4 4 0 0 1 4-4h40a4 4 0 0 1 4 4v15a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5V20Z" fill="currentColor"/></svg><strong>Wiki</strong><span>Your pages, in one place</span><div class="drive-preview-row">▱ &nbsp; Your wikis</div><div class="drive-preview-row">▱ &nbsp; Pages and sources</div><div class="drive-preview-caption">Illustration · Your folders follow your access</div></div></div>{% endif %}
+  </section>
+
+  <ol class="drive-steps" aria-label="Setup steps">
+    <li><span aria-hidden="true">1</span><div><h2>Download</h2><p>Save <strong>Wiki-{{ action.title() }}.cmd</strong> on the Windows PC you want to {{ action }}.</p></div></li>
+    <li><span aria-hidden="true">2</span><div><h2>Open the download</h2><p>Open the file from your browser’s downloads. Windows may ask you to confirm before it runs.</p></div></li>
+    <li><span aria-hidden="true">3</span><div><h2>Approve in your browser</h2><p>{% if action == 'connect' %}Sign in and approve this PC. The helper opens Explorer when your drive is ready.{% else %}Sign in to revoke this computer’s drive logins. Keep the result window open until you see whether revocation is complete.{% endif %}</p></div></li>
+  </ol>
+
+  <div class="drive-notes"><p>{% if action == 'connect' %}<strong>Already connected?</strong> Keep using your existing drive. Run the helper only when you want to connect or repair this PC.{% else %}<strong>Pending revocation?</strong> Local removal alone does not revoke server access. Repeat disconnect when the server is available until it confirms completion.{% endif %}</p><p>Use your home network or private connection to reach the file server. The web page cannot check this PC’s drive connection or start a Windows program by itself.</p></div>
+
+  <details class="panel drive-alternative"><summary>Use PowerShell instead</summary><p>Open ordinary PowerShell, paste this command and press Enter. You do not need to run it as administrator.</p><label for="drive-command">{{ 'Connect' if action == 'connect' else 'Disconnect' }} command</label><textarea id="drive-command" rows="3" readonly spellcheck="false">{{ command }}</textarea><button class="button" id="drive-copy" type="button">Copy command</button><p id="drive-copy-status" class="status" role="status" aria-live="polite"></p><p class="help"><a href="/drive/windows?format=script&amp;action={{ action }}">Read the PowerShell source</a></p></details>
+  <details class="panel"><summary>Download or sign-in did not work?</summary><p>If downloads are blocked by your browser or your organisation, use the PowerShell option above if your policy permits it, or ask your administrator. Keep Windows security protection enabled.</p><p>If the helper says it changed, return here and download a fresh copy. If sign-in is declined or expires, open the helper again. If sign-in succeeds but mapping fails, check your private connection to the file server.</p></details>
+  <p class="help">{% if action == 'connect' %}Need to remove this PC’s drive access? <a href="/drive/windows?format=page&amp;action=disconnect">Disconnect this PC</a>.{% else %}<a href="/drive/windows?format=page">Connect this PC instead</a>.{% endif %} Other operating systems can connect from <a href="/connections">Connections</a>.</p>
+</div>
+{% endblock %}

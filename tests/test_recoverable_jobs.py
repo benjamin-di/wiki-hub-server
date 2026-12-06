@@ -16,6 +16,38 @@ async def finish(service):
     await asyncio.gather(*tuple(service.tasks))
 
 
+@pytest.mark.parametrize("interruption", ["restart", "trash", "archive", "cancel"])
+async def test_interrupted_submission_replay_explains_new_id_without_rerunning(service, interruption):
+    await service.create("owner", "starter", "Starter")
+    entered = asyncio.Event()
+
+    async def blocked(*args):
+        entered.set()
+        await asyncio.Event().wait()
+
+    service.runner = blocked
+    first = await service.ingest("owner", "starter", "note.txt", source(), submission_id="interrupted")
+    await asyncio.wait_for(entered.wait(), 10)
+    if interruption == "restart":
+        service.state.recover()
+    elif interruption == "trash":
+        service.state.begin_trash("starter")
+        service.state.lifecycle_status("starter", "ready")
+    elif interruption == "archive":
+        service.state.archive_transition("starter", "archived")
+        service.state.archive_projected("starter", False)
+    tasks = tuple(service.tasks)
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+    retained = await service.job("owner", first["id"])
+    replay = await service.ingest("owner", "starter", "note.txt", source(), submission_id="interrupted")
+    assert replay == retained
+    assert replay["status"] == "interrupted"
+    assert "Resubmit with a new submission ID." in replay["error"]
+    assert not service.tasks
+
+
 async def test_concurrent_submission_replay_and_restart_never_repeat_worker(service):
     await service.create("owner", "starter", "Starter")
     calls, runner = [], service.runner
@@ -205,3 +237,104 @@ async def test_explicit_non_fast_forward_rejection_is_failed_without_retry(servi
     assert service.git.run(remote, "rev-parse", "main").decode().strip() != result["candidate_revision"]
     replay = await service.ingest("owner", "starter", "note.txt", source(), submission_id="rejected-outcome")
     assert replay["id"] == job["id"] and replay["status"] == "failed" and not service.tasks
+
+
+@pytest.mark.parametrize("interruption", ["restart", "trash", "archive"])
+async def test_interruption_guidance_matches_each_jobs_retry_contract(service, interruption):
+    await service.create("owner", "starter", "Starter")
+    kinds = ("ingest", "maintenance", "undo", "rollback", "drive")
+    for kind in kinds:
+        service.state.add_job(kind, "starter", "owner", "note.txt", "", "", kind=kind,
+                              submission_id=kind if kind in ("ingest", "maintenance") else None)
+    if interruption == "restart":
+        service.state.recover()
+    elif interruption == "trash":
+        service.state.begin_trash("starter")
+    else:
+        service.state.archive_transition("starter", "archived")
+    for kind in kinds:
+        job = service.state.public_job(kind)
+        assert job["status"] == "interrupted"
+        assert ("Resubmit with a new submission ID." in job["error"]) == (kind in ("ingest", "maintenance"))
+
+
+async def test_background_reconcile_resolves_uncertain_jobs_and_skips_locked_wikis(service, monkeypatch):
+    await service.create("owner", "starter", "Starter")
+    run, accepted = service.git.run, service.git.accepted
+
+    def lose_reply(path, *args, **kwargs):
+        result = run(path, *args, **kwargs)
+        if path.parent == service.settings.workspace_dir and args[0] == "push":
+            raise GitError("Synthetic lost reply after acceptance")
+        return result
+
+    monkeypatch.setattr(service.git, "run", lose_reply)
+    monkeypatch.setattr(service.git, "accepted", lambda *args: False)
+    job = await service.ingest("owner", "starter", "note.txt", source(), submission_id="bg-reconcile")
+    await finish(service)
+    assert service.state.job(job["id"])["status"] == "uncertain"
+
+    monkeypatch.setattr(service.git, "run", run)
+    monkeypatch.setattr(service.git, "accepted", accepted)
+    async with service.lock("starter"):
+        assert await service.reconcile_uncertain_publications() == 0
+        assert service.state.job(job["id"])["status"] == "uncertain"
+
+    assert await service.reconcile_uncertain_publications() == 1
+    assert service.state.job(job["id"])["status"] == "completed"
+    assert service.state.job(job["id"])["revision"] == run(
+        service.forgejo.directory / "starter.git", "rev-parse", "main"
+    ).decode().strip()
+
+
+async def test_background_reconcile_preserves_uncertain_and_rotates_cursor(service, monkeypatch):
+    await service.create("owner", "starter", "Starter")
+    await service.create("owner", "second", "Second")
+    run, accepted = service.git.run, service.git.accepted
+
+    def lose_reply(path, *args, **kwargs):
+        result = run(path, *args, **kwargs)
+        if path.parent == service.settings.workspace_dir and args[0] == "push":
+            raise GitError("Synthetic lost reply")
+        return result
+
+    monkeypatch.setattr(service.git, "run", lose_reply)
+    monkeypatch.setattr(service.git, "accepted", lambda *args: False)
+    first = await service.ingest("owner", "starter", "note.txt", source(), submission_id="cursor-1")
+    second = await service.ingest("owner", "second", "note.txt", source(), submission_id="cursor-2")
+    await finish(service)
+    assert service.state.job(first["id"])["status"] == "uncertain"
+    assert service.state.job(second["id"])["status"] == "uncertain"
+
+    monkeypatch.setattr(service.git, "run", run)
+    # Keep starter unaccepted (absent/failed fetch) while second is accepted.
+    def selective_accepted(wiki, rev):
+        if wiki["slug"] == "starter":
+            raise GitError("Synthetic fetch failure")
+        return accepted(wiki, rev)
+
+    monkeypatch.setattr(service.git, "accepted", selective_accepted)
+    # Pass 1 with limit=1 checks the first uncertain job (still uncertain on fetch error).
+    await service.reconcile_uncertain_publications(limit=1)
+    assert service.state.job(first["id"])["status"] == "uncertain"
+    # Pass 2 advances the cursor to the second uncertain job instead of starving it.
+    await service.reconcile_uncertain_publications(limit=1)
+    assert service.state.job(second["id"])["status"] == "completed"
+    assert service.state.job(first["id"])["status"] == "uncertain"
+
+
+async def test_pre_push_lfs_failure_marks_job_failed_not_uncertain(service, monkeypatch):
+    await service.create("owner", "starter", "Starter")
+    lfs = service.git.lfs
+
+    def fail_lfs_push(path, wiki, *args, **kwargs):
+        if args and args[0] == "push":
+            raise GitError("Synthetic LFS upload failure")
+        return lfs(path, wiki, *args, **kwargs)
+
+    monkeypatch.setattr(service.git, "lfs", fail_lfs_push)
+    job = await service.ingest("owner", "starter", "note.txt", source(), submission_id="lfs-pre-push-fail")
+    await finish(service)
+    result = service.state.job(job["id"])
+    assert result["status"] == "failed"
+    assert result["candidate_revision"] is None

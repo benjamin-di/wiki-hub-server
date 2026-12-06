@@ -50,6 +50,46 @@ def remote_edit(store, remote, filename, content):
     return store.revision(writer)
 
 
+@pytest.mark.parametrize("separator", ["\u0085", "\u2028", "\u2029"])
+def test_history_preserves_unicode_separators_inside_commit_titles(setup_store, separator):
+    store, wiki, remote = setup_store
+    repo = store.repo(wiki["slug"])
+    baseline = store.revision(repo)
+    title = "Recorded before" + separator + "recorded after — café"
+    store.run(repo, "commit", "--allow-empty", "-m", title)
+    revision = store.revision(repo)
+    store.run(repo, "push", "origin", "HEAD:main")
+
+    history = store.history(wiki)
+
+    assert [entry["revision"] for entry in history] == [revision, baseline]
+    assert history[0]["message"] == title
+    assert history[0]["date"] == store.run(repo, "show", "-s", "--format=%aI", revision).decode().strip()
+    assert store.run(remote, "rev-parse", "main").decode().strip() == revision
+
+
+def test_history_displays_legacy_message_without_rewriting_accepted_commit(setup_store):
+    store, wiki, remote = setup_store
+    repo = store.repo(wiki["slug"])
+    baseline = store.revision(repo)
+    # Historical Git imports can contain undeclared non-UTF-8 messages. Build
+    # one directly because `git commit` normally repairs invalid message bytes.
+    previous = store.run(repo, "cat-file", "commit", baseline)
+    tree, metadata = previous.split(b"\n\n", 1)[0].split(b"\n", 1)
+    metadata = tree + b"\nparent " + baseline.encode() + b"\n" + metadata
+    original = metadata + b"\n\nLegacy caf\xe9 title\n"
+    revision = store.run(repo, "hash-object", "-t", "commit", "-w", "--stdin", input_data=original).decode().strip()
+    store.run(repo, "update-ref", "refs/heads/main", revision)
+    store.run(repo, "push", "origin", "HEAD:main")
+
+    history = store.history(wiki)
+
+    assert [entry["revision"] for entry in history] == [revision, baseline]
+    assert history[0]["message"] == "Legacy caf\ufffd title"
+    assert store.run(remote, "cat-file", "commit", revision) == original
+    assert store.run(remote, "rev-parse", "main").decode().strip() == revision
+
+
 def test_seed_retries_a_previously_rejected_initial_push(empty_store, monkeypatch):
     store, wiki, remote = empty_store
     run = store.run
@@ -93,6 +133,61 @@ def test_publish_merges_concurrent_laptop_edits_and_accepted_root_instructions(s
     assert store.read(repo, "wiki/source.md") == b"A new source.\n"
     assert store.run(repo, "show", "HEAD:AGENTS.md") == b"# Updated owner instructions\n"
     assert len(store.run(repo, "rev-list", "--parents", "-1", revision).split()) == 3
+
+
+@pytest.mark.parametrize("timing", ["before_undo", "before_push"])
+def test_undo_ingest_preserves_concurrent_edits_without_merging(setup_store, monkeypatch, timing):
+    store, wiki, remote = setup_store
+    repo, work, base = store.worktree(wiki, "original")
+    (work / "wiki/source.md").write_text("The original ingest.\n")
+    revision = store.publish(wiki, repo, work, base, "contributor", "original")
+    store.cleanup(repo, work)
+    newer = []
+
+    def edit():
+        newer.append(remote_edit(store, remote, "wiki/newer.md", "Keep newer accepted work.\n"))
+
+    if timing == "before_undo":
+        edit()
+    else:
+        push = store._push_commit
+
+        def change_before_push(*args, **kwargs):
+            edit()
+            return push(*args, **kwargs)
+
+        monkeypatch.setattr(store, "_push_commit", change_before_push)
+    with pytest.raises(ContentError, match="wiki changed"):
+        store.undo_ingest(wiki, revision, "contributor", None, "undo-job")
+    assert store.run(remote, "rev-parse", "main").decode().strip() == newer[0]
+    repo = store.sync(wiki)
+    assert store.read(repo, "wiki/newer.md") == b"Keep newer accepted work.\n"
+    assert store.read(repo, "wiki/source.md") == b"The original ingest.\n"
+    assert store.run(repo, "merge-base", "--is-ancestor", revision, newer[0]) == b""
+
+
+@pytest.mark.parametrize("unsafe", ["merged", "root_instructions"])
+def test_undo_ingest_refuses_merged_or_root_changing_commits(setup_store, unsafe):
+    store, wiki, remote = setup_store
+    repo, work, base = store.worktree(wiki, "unsafe")
+    (work / "wiki/source.md").write_text("An accepted source.\n")
+    if unsafe == "merged":
+        remote_edit(store, remote, "wiki/laptop.md", "A separate accepted edit.\n")
+        revision = store.publish(wiki, repo, work, base, "contributor", "unsafe")
+    else:
+        (work / "AGENTS.md").write_text("# Owner instructions\n")
+        store.run(work, "add", "--", "wiki/source.md", "AGENTS.md")
+        store.run(work, "commit", "-m", "Owner changes source and root instructions")
+        revision = store.revision(work)
+        store.run(work, "push", "origin", "HEAD:main")
+    store.cleanup(repo, work)
+    message = "merged work" if unsafe == "merged" else "root instructions"
+    with pytest.raises(ContentError, match=message):
+        store.undo_ingest(wiki, revision, "contributor", None, "undo-job")
+    assert store.run(remote, "rev-parse", "main").decode().strip() == revision
+    repo = store.sync(wiki)
+    assert store.read(repo, "wiki/source.md") == b"An accepted source.\n"
+    assert not [path for path in store.settings.workspace_dir.iterdir() if path.name.startswith("undo-")]
 
 
 def test_publish_conflict_preserves_job_and_never_overwrites_remote(setup_store):
@@ -373,3 +468,230 @@ def test_seed_keeps_title_and_purpose_literal_without_changing_existing_history(
     store.seed(wiki, "Do not replace the existing purpose")
     assert store.revision(repo) == revision
     assert set(store.list_files(repo)) == {"AGENTS.md", ".gitattributes", "wiki/index.md"}
+
+
+def accepted_file(store, wiki, path, data):
+    """Emulate an owner push, which is outside ingest admission."""
+    repo = store.sync(wiki)
+    target = repo / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+    store.run(repo, "add", "--", path)
+    store.run(repo, "commit", "-m", "Synthetic owner content")
+    store.lfs(repo, wiki, "push", "origin", "HEAD")
+    store.run(repo, "push", "origin", "HEAD:main")
+    return store.revision(repo)
+
+
+def track_transfers(store, monkeypatch):
+    events = []
+    run, lfs = store.run, store.lfs
+
+    def record_run(path, *args, **kwargs):
+        if args[0] == "push":
+            events.append("ref")
+        return run(path, *args, **kwargs)
+
+    def record_lfs(path, wiki, *args, **kwargs):
+        if args[0] == "push":
+            events.append("lfs")
+        return lfs(path, wiki, *args, **kwargs)
+
+    monkeypatch.setattr(store, "run", record_run)
+    monkeypatch.setattr(store, "lfs", record_lfs)
+    return events
+
+
+@pytest.mark.parametrize("kind", ["ordinary", "pointer", "hydrated", "text", "non-utf8"])
+def test_small_ingest_preserves_unchanged_accepted_content(setup_store, kind):
+    store, wiki, remote = setup_store
+    path = "raw/large.bin" if kind in {"pointer", "hydrated"} else "output/large.pdf"
+    if kind in {"text", "non-utf8"}:
+        path = "reference/old.txt"
+    payload = b"\xff" if kind == "non-utf8" else b"x" * (store.settings.upload_limit + 1)
+    accepted_file(store, wiki, path, payload)
+    repo, work, base = store.worktree(wiki, "small")
+    if kind == "hydrated":
+        (work / path).write_bytes(payload)
+    (work / "wiki/new.md").write_text("Small unrelated content.\n")
+    revision = store.publish(wiki, repo, work, base, "owner", "small")
+    assert store.run(remote, "rev-parse", "main").decode().strip() == revision
+    assert store.run(work, "rev-parse", "HEAD:" + path) == store.run(work, "rev-parse", base + ":" + path)
+
+
+@pytest.mark.parametrize("lfs", [False, True])
+@pytest.mark.parametrize("action", ["new", "modify", "rename", "copy", "mode"])
+def test_oversized_job_file_refuses_before_transfer(setup_store, monkeypatch, lfs, action):
+    store, wiki, remote = setup_store
+    directory = "raw" if lfs else "output"
+    path = directory + "/large.bin"
+    payload = b"x" * (store.settings.upload_limit + 2)
+    if action != "new":
+        accepted_file(store, wiki, path, payload)
+    repo, work, base = store.worktree(wiki, "incoming")
+    target = work / path
+    if action in {"rename", "copy"}:
+        path = directory + "/new.bin"
+        (work / path).write_bytes(target.read_bytes())
+        if action == "rename":
+            target.unlink()
+    elif action == "mode":
+        target.chmod(0o755)
+    else:
+        target.write_bytes(payload if action == "new" else payload[:-1])
+    events, prepared = track_transfers(store, monkeypatch), []
+    with pytest.raises(ContentError, match=rf"{path}: \d+ bytes exceeds the 4096-byte limit"):
+        store.publish(wiki, repo, work, base, "owner", "incoming", prepared.append)
+    assert events == prepared == []
+    assert store.run(remote, "rev-parse", "main").decode().strip() == base
+
+
+@pytest.mark.parametrize("lfs", [False, True])
+@pytest.mark.parametrize("extra", [0, 1])
+def test_committed_payload_size_boundary(setup_store, monkeypatch, lfs, extra):
+    store, wiki, remote = setup_store
+    repo, work, base = store.worktree(wiki, "boundary")
+    path = ("raw" if lfs else "output") + "/payload.bin"
+    size = store.settings.upload_limit + extra
+    if lfs:
+        data = ("version https://git-lfs.github.com/spec/v1\noid sha256:" + "a" * 64 + f"\nsize {size}\n").encode()
+    else:
+        data = b"x" * size
+    oid = store.run(work, "hash-object", "-w", "--stdin", input_data=data).decode().strip()
+    store.run(work, "update-index", "--add", "--cacheinfo", f"100644,{oid},{path}")
+    store.run(work, "commit", "-m", "Synthetic committed payload")
+    events = track_transfers(store, monkeypatch)
+    # A bounded pointer can proceed to the normal LFS transfer; this test does
+    # not need an object download or fabricated local LFS cache.
+    monkeypatch.setattr(store, "lfs", lambda *_args, **_kwargs: events.append("lfs"))
+    if extra:
+        with pytest.raises(ContentError, match=rf"{path}: {size} bytes exceeds the 4096-byte limit"):
+            store._push_commit(wiki, repo, work, base)
+        assert events == []
+        assert store.run(remote, "rev-parse", "main").decode().strip() == base
+    else:
+        store._push_commit(wiki, repo, work, base)
+        assert events == ["lfs", "ref"]
+
+
+@pytest.mark.parametrize("kind", ["large", "non-utf8"])
+def test_concurrent_owner_content_is_not_ingest_admission(setup_store, kind):
+    store, wiki, remote = setup_store
+    repo, work, base = store.worktree(wiki, "concurrent")
+    (work / "wiki/new.md").write_text("Small edit\n")
+    path, data = ("output/remote.bin", b"x" * 4097) if kind == "large" else ("reference/remote.txt", b"\xff")
+    accepted_file(store, wiki, path, data)
+    revision = store.publish(wiki, repo, work, base, "owner", "concurrent")
+    assert store.run(remote, "rev-parse", "main").decode().strip() == revision
+    assert len(store.run(work, "rev-list", "--parents", "-1", "HEAD").split()) == 3
+    assert store.read(repo, path) == data
+
+
+@pytest.mark.parametrize("problem", ["symlink", "gitlink", "hidden", "root-file"])
+def test_concurrent_tree_safety_refuses_before_transfer(setup_store, monkeypatch, problem):
+    store, wiki, remote = setup_store
+    repo, work, base = store.worktree(wiki, "unsafe")
+    (work / "wiki/new.md").write_text("Small edit\n")
+    path, mode, data = {
+        "symlink": ("output/link", "120000", b"/outside"),
+        "gitlink": ("output/nested", "160000", None),
+        "hidden": ("output/.hidden", "100644", b"data"),
+        "root-file": ("output", "100644", b"not a folder"),
+    }[problem]
+    oid = (base if data is None else
+           store.run(repo, "hash-object", "-w", "--stdin", input_data=data).decode().strip())
+    store.run(repo, "update-index", "--add", "--cacheinfo", f"{mode},{oid},{path}")
+    store.run(repo, "commit", "-m", "Synthetic unsafe owner push")
+    store.run(repo, "push", "origin", "HEAD:main")
+    latest = store.revision(repo)
+    events, prepared = track_transfers(store, monkeypatch), []
+    with pytest.raises(ContentError):
+        store.publish(wiki, repo, work, base, "owner", "unsafe", prepared.append)
+    assert events == prepared == []
+    assert store.run(remote, "rev-parse", "main").decode().strip() == latest
+
+
+def test_post_merge_citation_checks_precede_transfer(setup_store, monkeypatch):
+    store, wiki, remote = setup_store
+    accepted_file(store, wiki, "reference/old.txt", b"Original evidence\n")
+    repo, work, base = store.worktree(wiki, "citation")
+    (work / "wiki/new.md").write_text("Source: reference/old.txt\n")
+    (repo / "reference/old.txt").unlink()
+    store.run(repo, "add", "-u")
+    store.run(repo, "commit", "-m", "Synthetic owner evidence deletion")
+    store.run(repo, "push", "origin", "HEAD:main")
+    latest = store.revision(repo)
+    events = track_transfers(store, monkeypatch)
+    with pytest.raises(ContentError, match="citation does not resolve"):
+        store.publish(wiki, repo, work, base, "owner", "citation")
+    assert events == []
+    assert store.run(remote, "rev-parse", "main").decode().strip() == latest
+
+
+def test_publication_uses_validated_revision_even_if_prepared_moves_head(setup_store):
+    store, wiki, remote = setup_store
+    repo, work, base = store.worktree(wiki, "exact")
+    (work / "wiki/new.md").write_text("Validated content\n")
+
+    def prepared(revision):
+        (work / "wiki/later.md").write_text("Unvalidated later work\n")
+        store.run(work, "add", "wiki/later.md")
+        store.run(work, "commit", "-m", "Later work")
+
+    revision = store.publish(wiki, repo, work, base, "owner", "exact", prepared)
+    assert store.run(remote, "rev-parse", "main").decode().strip() == revision
+    assert "wiki/later.md" not in store.list_files(repo)
+
+
+def test_empty_filter_attribute_and_unusual_path_remain_supported(setup_store):
+    store, wiki, _ = setup_store
+    accepted_file(store, wiki, ".gitattributes", b"raw/** filter=lfs diff=lfs merge=lfs -text\noutput/** filter=\n")
+    repo, work, base = store.worktree(wiki, "attributes")
+    path = "output/space\tand\nline.bin"
+    (work / path).write_bytes(b"Ordinary content")
+    store.publish(wiki, repo, work, base, "owner", "attributes")
+    assert store.read(repo, path) == b"Ordinary content"
+
+
+@pytest.mark.parametrize("extra", [0, 1])
+def test_file_replaced_by_directory_admits_only_new_descendants(setup_store, monkeypatch, extra):
+    store, wiki, remote = setup_store
+    accepted_file(store, wiki, "output/topic", b"Old artifact")
+    repo, work, base = store.worktree(wiki, "replacement")
+    (work / "output/topic").unlink()
+    (work / "output/topic").mkdir()
+    path = "output/topic/new.txt"
+    (work / path).write_bytes(b"x" * (store.settings.upload_limit + extra))
+    # Exercise committed admission independently of the working-input check.
+    store.run(work, "add", "--all", "--", "output")
+    store.run(work, "commit", "-m", "Synthetic file-to-directory replacement")
+    events = track_transfers(store, monkeypatch)
+    if extra:
+        with pytest.raises(ContentError, match="output/topic/new.txt: 4097 bytes exceeds the 4096-byte limit"):
+            store._push_commit(wiki, repo, work, base)
+        assert events == []
+        assert store.run(remote, "rev-parse", "main").decode().strip() == base
+    else:
+        revision = store._push_commit(wiki, repo, work, base)
+        assert store.run(remote, "rev-parse", "main").decode().strip() == revision
+        assert store.read(repo, path) == b"x" * store.settings.upload_limit
+
+
+def test_rollback_refuses_concurrent_head_change_without_merging(setup_store, monkeypatch):
+    store, wiki, remote = setup_store
+    v1 = accepted_file(store, wiki, "wiki/page.md", b"v1\n")
+    accepted_file(store, wiki, "wiki/page.md", b"v2\n")
+
+    original_worktree = store.worktree
+    concurrent_head = []
+
+    def worktree_with_concurrent_push(slug, name):
+        result = original_worktree(slug, name)
+        concurrent_head.append(accepted_file(store, wiki, "wiki/other.md", b"concurrent\n"))
+        return result
+
+    monkeypatch.setattr(store, "worktree", worktree_with_concurrent_push)
+    with pytest.raises(ContentError, match="changed during publication"):
+        store.rollback(wiki, v1, "owner", job_id="rb1")
+    assert len(concurrent_head) == 1
+    assert store.run(remote, "rev-parse", "main").decode().strip() == concurrent_head[0]

@@ -1,5 +1,5 @@
 """Portable, Git-backed knowledge service."""
 
-from importlib.metadata import version
+from .build_identity import IDENTITY
 
-__version__ = version("wiki-hub")
+__version__ = IDENTITY.version

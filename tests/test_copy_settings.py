@@ -20,7 +20,8 @@ async def test_copy_access_reports_only_current_caller_role_and_effective_copy_p
     assert (await service.copy_access("reader", "starter"))["local_copies"]
     agent = await service.add_agent("owner", "Synthetic source filer")
     await service.share("owner", "starter", agent["id"], "read")
-    assert not (await service.copy_access(agent["id"], "starter"))["local_copies"]
+    assert await service.copy_access(agent["id"], "starter") == {
+        "wiki": "starter", "role": "read", "local_copies": True}
     await service.share("owner", "starter", "reader", "none")
     with pytest.raises(Denied):
         await service.copy_access("reader", "starter")

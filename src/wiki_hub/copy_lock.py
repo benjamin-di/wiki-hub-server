@@ -1,5 +1,6 @@
 """OS-held file locks for copies and shared credential transactions."""
 
+import asyncio
 import os
 import time
 from contextlib import contextmanager
@@ -12,6 +13,39 @@ class CopyBusyError(Exception):
 
 class FileLockTimeoutError(Exception):
     pass
+
+
+class AsyncFileLock:
+    """Serialize async access projections with host-local operator processes."""
+
+    def __init__(self, path):
+        self.path = path
+        self.local = asyncio.Lock()
+        self.held = None
+
+    async def __aenter__(self):
+        await self.local.acquire()
+        try:
+            while True:
+                held = file_lock(self.path)
+                try:
+                    held.__enter__()
+                except FileLockTimeoutError:
+                    # Nonblocking flock keeps the event loop and cancellation live.
+                    await asyncio.sleep(0.05)
+                else:
+                    self.held = held
+                    return self
+        except BaseException:
+            self.local.release()
+            raise
+
+    async def __aexit__(self, *exc):
+        try:
+            self.held.__exit__(*exc)
+        finally:
+            self.held = None
+            self.local.release()
 
 
 @contextmanager

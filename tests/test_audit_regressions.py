@@ -46,7 +46,7 @@ async def test_unicode_source_name_with_room_for_the_job_prefix_is_preserved(ser
     await asyncio.gather(*tuple(service.tasks))
     result = await service.job("owner", job["id"])
     assert result["status"] == "completed", result
-    original = service.git.original(service.state.wiki("starter"), f"raw/{job['id']}-{filename}")
+    original = service.git.original(service.state.wiki("starter"), result["filed_path"])
     assert original.read_bytes() == source
 
 

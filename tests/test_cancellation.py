@@ -9,7 +9,7 @@ from wiki_hub.search import SearchIndex
 
 
 @pytest.mark.parametrize("operation", ["pages", "read_page", "search", "history", "index"])
-async def test_cancelled_reader_holds_wiki_lock_until_worker_finishes(service, monkeypatch, operation):
+async def test_cancelled_reader_holds_its_storage_guard_until_worker_finishes(service, monkeypatch, operation):
     await service.create("owner", "starter", "Starter")
     entered, release = threading.Event(), threading.Event()
     if operation == "index":
@@ -35,14 +35,15 @@ async def test_cancelled_reader_holds_wiki_lock_until_worker_finishes(service, m
         request.cancel()
         await asyncio.sleep(0)
         await asyncio.sleep(0)
-        # fetch/merge and index rebuild still use the canonical repository.
-        assert service.lock("starter").locked()
+        guard = service.index_lock("starter") if operation == "index" else service.lock("starter")
+        assert guard.locked()
         assert not request.done()
     finally:
         release.set()
         await asyncio.gather(request, return_exceptions=True)
     assert request.cancelled()
     assert not service.lock("starter").locked()
+    assert not service.index_lock("starter").locked()
 
 
 async def test_cancelled_preview_keeps_source_and_slot_until_extraction_finishes(service, monkeypatch):
@@ -50,23 +51,23 @@ async def test_cancelled_preview_keeps_source_and_slot_until_extraction_finishes
     entered, release = threading.Event(), threading.Event()
     seen = []
 
-    def blocked(path):
+    def blocked(path, **_kwargs):
         entered.set()
         assert release.wait(10)
         seen.append(path.read_text())
         return seen[-1]
 
-    monkeypatch.setattr("wiki_hub.service.extract_text", blocked)
+    monkeypatch.setattr("wiki_hub.extraction.extract_text", blocked)
     request = asyncio.create_task(service.extract_preview("owner", "starter", "note.txt", "bm90ZQ=="))
     try:
         assert await asyncio.to_thread(entered.wait, 5)
         request.cancel()
         await asyncio.sleep(0)
         await asyncio.sleep(0)
-        assert service.model_slot.locked()
+        assert service.extraction_slot.locked()
         assert not request.done()
     finally:
         release.set()
         await asyncio.gather(request, return_exceptions=True)
     assert seen == ["note"]
-    assert request.cancelled() and not service.model_slot.locked()
+    assert request.cancelled() and not service.extraction_slot.locked()

@@ -1,3 +1,13 @@
 {% extends "base.html" %}
 {% block title %}Access unavailable · Wiki Hub{% endblock %}
-{% block content %}<section class="welcome"><div class="eyebrow">Access unavailable</div><h1>This page isn’t available.</h1><p class="lead">{{ message }}</p><a class="button" href="/">Go to My wikis</a> <a class="button subtle" href="/auth/login">Sign in again</a></section>{% endblock %}
+{% block content %}
+<section class="welcome">
+  <p class="eyebrow">Access unavailable</p>
+  <h1>This page isn’t available.</h1>
+  <p class="lead">{{ message }}</p>
+  <div class="actions">
+    <a class="button primary" href="/">Go to My wikis</a>
+    <a class="button subtle" href="/auth/login">Sign in again</a>
+  </div>
+</section>
+{% endblock %}

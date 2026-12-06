@@ -32,6 +32,8 @@ class WindowsDrive:
 
     def mappings(self) -> dict[str, str]:
         result = self.run("use")
+        if result.returncode:
+            raise DriveClientError(f"Windows could not list network mappings (net use exit {result.returncode}).")
         found = {}
         for line in result.stdout.splitlines():
             letter = re.search(r"(?<![\\\w])([A-Za-z]:)(?=\s)", line)
@@ -48,7 +50,8 @@ class WindowsDrive:
         raise DriveClientError("No free drive letter is available.")
 
     def supports_required_privacy(self) -> bool:
-        return "REQUIREPRIVACY" in self.run("use", "/?").stdout.upper()
+        result = self.run("use", "/?")
+        return "REQUIREPRIVACY" in f"{result.stdout or ''}\n{result.stderr or ''}".upper()
 
     def save_credential(self, target: str, username: str, password: str) -> None:
         import ctypes
@@ -78,7 +81,10 @@ class WindowsDrive:
     def delete_credential(self, target: str) -> None:
         import ctypes
 
-        ctypes.WinDLL("advapi32", use_last_error=True).CredDeleteW(target, CRED_TYPE_DOMAIN_PASSWORD, 0)
+        if not ctypes.WinDLL("advapi32", use_last_error=True).CredDeleteW(target, CRED_TYPE_DOMAIN_PASSWORD, 0):
+            error = ctypes.get_last_error()
+            if error != 1168:  # ERROR_NOT_FOUND: the credential is already absent.
+                raise DriveClientError(f"Windows could not remove the drive login (Windows error {error}).")
 
     def map(self, letter: str, unc: str) -> None:
         options = ["/persistent:yes"]
@@ -90,7 +96,9 @@ class WindowsDrive:
                                    "Check that this computer is on the home network or private route.")
 
     def unmap(self, letter: str) -> None:
-        self.run("use", letter, "/delete", "/y")
+        result = self.run("use", letter, "/delete", "/y")
+        if result.returncode:
+            raise DriveClientError(f"Windows could not remove {letter} (net use exit {result.returncode}).")
 
     def label(self, unc: str, text: str) -> None:
         import winreg
@@ -125,6 +133,45 @@ def _save_record(store, server: str, record: dict[str, Any] | None) -> None:
         store._write(data)
 
 
+def _revoke_devices(client, devices):
+    """Attempt every device; a lost response or pending projection needs a retry."""
+    pending, error = [], None
+    for device in dict.fromkeys(devices):
+        try:
+            result = client.request("POST", f"/api/drive/devices/{device}/revoke")
+            if not result.get("revoked"):
+                raise DriveClientError("The server did not confirm device revocation.")
+            if result.get("pending", True):
+                pending.append(device)
+        except Exception as exc:
+            pending.append(device)
+            error = error or exc
+    return pending, error
+
+
+def _resume_revocations(client, store, record):
+    if not record or not record.get("pending_revocations"):
+        return record
+    pending, error = _revoke_devices(client, record["pending_revocations"])
+    record = dict(record)
+    if pending:
+        record["pending_revocations"] = pending
+    else:
+        record.pop("pending_revocations", None)
+    _save_record(store, client.server, record)
+    if pending:
+        raise DriveClientError("Device revocation is not confirmed. Run wiki drive disconnect again "
+                               "after the file server recovers.") from error
+    return record
+
+
+def _cleanup_notice(out, message):
+    try:
+        out(message)
+    except Exception:
+        pass  # A closed output stream must not replace the connection/cleanup error.
+
+
 def _map_inbox(windows, status, result):
     unc = status.get("inbox_unc")
     if not unc:
@@ -142,6 +189,13 @@ def connect(client, store, *, letter: str | None = None, name: str | None = None
             windows: WindowsDrive | None = None, out=print) -> dict[str, Any]:
     status = _status(client)
     record = _record(store, client.server)
+    if record and record.get("cleanup_only"):
+        disconnect(client, store, windows=windows, out=out)
+        record = _record(store, client.server)
+        if record:
+            raise DriveClientError("Device revocation is not confirmed. Run wiki drive disconnect again "
+                                   "after the file server recovers.")
+    record = _resume_revocations(client, store, record)
     active = {d["id"] for d in status["devices"] if not d["revoked"]}
     if WINDOWS or windows is not None:
         windows = windows or WindowsDrive()
@@ -177,35 +231,71 @@ def connect(client, store, *, letter: str | None = None, name: str | None = None
             result = {"device": device, "unc": credential["unc"], "letter": target}
             _map_inbox(windows, status, result)
             editable = sum(wiki.get("access") == "write" for wiki in status["wikis"])
+        if record and record.get("device") not in (None, device) and record["device"] in active:
+            # Persist cleanup intent before requesting revocation or reporting success.
+            result["pending_revocations"] = [record["device"]]
+        _save_record(store, client.server, result)
+        if windows is not None:
             out(f"Connected the Wiki drive as {target} ({credential['unc']}). "
                 + (f"You can edit pages in the wiki folder of {editable} wiki(s)." if editable
                    else "It is read-only for you."))
     except BaseException:
+        steps = []
+        local_cleanup_failed = False
         if windows is not None and saved:
-            for mapped_letter, remote in windows.mappings().items():
+            try:
+                mappings = windows.mappings()
+            except Exception:
+                mappings = {}
+                local_cleanup_failed = True
+            for mapped_letter, remote in mappings.items():
                 if remote.lower() in {credential["unc"].lower(), status.get("inbox_unc", "").lower()}:
-                    windows.unmap(mapped_letter)
+                    steps.append(lambda drive=mapped_letter: windows.unmap(drive))
         # Each cleanup step runs even if an earlier one fails; the original error is reported.
-        steps = [lambda: client.request("POST", f"/api/drive/devices/{device}/revoke")]
+        devices = [device]
+        if saved and record and record.get("device") in active:
+            devices.append(record["device"])
+        pending, _error = _revoke_devices(client, devices)
         if saved:
             # The saved login replaced the previous device's; neither is usable now.
             steps.append(lambda: windows.delete_credential(credential["server"]))
-            if record and record.get("device") in active:
-                steps.append(lambda: client.request("POST", f"/api/drive/devices/{record['device']}/revoke"))
-            steps.append(lambda: _save_record(store, client.server, None))
         for step in steps:
             try:
                 step()
             except Exception:
-                pass
+                local_cleanup_failed = True
+        cleanup = dict(record) if record and not saved else {
+            "device": device, "unc": credential["unc"], "cleanup_only": True,
+        }
+        if status.get("inbox_unc"):
+            cleanup["inbox_unc"] = status["inbox_unc"]
+        if pending:
+            cleanup["pending_revocations"] = pending
+        elif not local_cleanup_failed:
+            cleanup = record if not saved else None
+        try:
+            _save_record(store, client.server, cleanup)
+        except Exception:
+            _cleanup_notice(out, "Could not save device cleanup state. Use wiki drive devices and wiki drive revoke "
+                                 "to check this computer's credentials.")
         if saved:
-            out("The Wiki drive was not connected. Run wiki drive connect again on the home network.")
+            _cleanup_notice(out, "The Wiki drive was not connected. Run wiki drive connect again on the home network.")
+        if pending:
+            _cleanup_notice(out, "Device revocation is not confirmed. Run wiki drive disconnect again "
+                                 "after the file server recovers.")
         raise
     finally:
         credential.pop("password", None)
-    _save_record(store, client.server, result)
-    if record and record.get("device") not in (None, device) and record["device"] in active:
-        client.request("POST", f"/api/drive/devices/{record['device']}/revoke")
+    if result.get("pending_revocations"):
+        pending, error = _revoke_devices(client, result["pending_revocations"])
+        if not pending:
+            result.pop("pending_revocations")
+            _save_record(store, client.server, result)
+        else:
+            _cleanup_notice(out, "The previous device's revocation is not confirmed; repeat wiki drive connect "
+                                 "or use wiki drive disconnect to finish.")
+        if error:
+            raise error
     return result
 
 
@@ -213,16 +303,40 @@ def disconnect(client, store, *, windows: WindowsDrive | None = None, out=print)
     record = _record(store, client.server)
     if not record:
         raise DriveClientError("This computer has no Wiki drive connection for this server.")
+    device = record["device"]
+    errors = []
     if WINDOWS or windows is not None:
         windows = windows or WindowsDrive()
         status_unc = record["unc"].lower()
-        for drive, remote in windows.mappings().items():
+        try:
+            mappings = windows.mappings()
+        except Exception as exc:
+            mappings = {}
+            errors.append(exc)
+        for drive, remote in mappings.items():
             if remote.lower() in {status_unc, record.get("inbox_unc", "").lower()}:
-                windows.unmap(drive)
-        windows.delete_credential(record["unc"].lstrip("\\").split("\\", 1)[0])
-    result = client.request("POST", f"/api/drive/devices/{record['device']}/revoke")
-    if not result.get("pending"):
-        _save_record(store, client.server, None)
+                try:
+                    windows.unmap(drive)
+                except Exception as exc:
+                    errors.append(exc)
+        try:
+            windows.delete_credential(record["unc"].lstrip("\\").split("\\", 1)[0])
+        except Exception as exc:
+            errors.append(exc)
+    pending, error = _revoke_devices(client, [record["device"], *record.get("pending_revocations", [])])
+    if error:
+        errors.append(error)
+    if pending or errors:
+        record = {**record, "pending_revocations": pending, "cleanup_only": True}
+    else:
+        record = None
+    try:
+        _save_record(store, client.server, record)
+    except Exception as exc:
+        errors.append(exc)
+    if errors:
+        raise errors[0]
+    result = {"id": device, "revoked": True, "pending": bool(pending)}
     out("Disconnected the Wiki drive" + (" (server confirmation pending; repeat to finish)."
                                          if result.get("pending") else "."))
     return result
@@ -233,7 +347,8 @@ def status(client, store, *, windows: WindowsDrive | None = None, revoked: bool 
     if not revoked:
         value["devices"] = [device for device in value["devices"] if not device["revoked"]]
     record = _record(store, client.server)
-    value["this_device"] = record["device"] if record else None
+    value["this_device"] = record["device"] if record and not record.get("cleanup_only") else None
+    value["pending_revocations"] = record.get("pending_revocations", []) if record else []
     if record and (WINDOWS or windows is not None):
         windows = windows or WindowsDrive()
         value["letter"] = next((drive for drive, remote in windows.mappings().items()

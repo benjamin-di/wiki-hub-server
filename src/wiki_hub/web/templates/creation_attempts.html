@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Creation attempts · Wiki Hub{% endblock %}
+{% block content %}
+<div class="page-top">
+  <div>
+    <p class="eyebrow">Recovery</p>
+    <h1>Creation attempts</h1>
+    <p class="muted">Interrupted creation attempts do not appear in My wikis or Trash. Inspect or retire them here without opening wiki content. No provisioning or model work is retried.</p>
+  </div>
+</div>
+<div id="message" class="status" role="status"></div>
+{% for attempt in attempts %}
+<section class="panel">
+  <div class="section-top">
+    <div>
+      <h2>{{ attempt.wiki }}</h2>
+      <p class="muted small">Created {{ attempt.created }}{% if attempt.retired_at %} · Retired {{ attempt.retired_at }}{% endif %}</p>
+    </div>
+    <span class="pill{% if not attempt.retired_at %} pill-warning{% endif %}">{{ attempt.status }}</span>
+  </div>
+  {% if not attempt.retired_at %}<p><strong>{{ attempt.title }}</strong></p>{% if attempt.purpose %}<p class="muted">{{ attempt.purpose }}</p>{% endif %}{% endif %}
+  <dl class="facts">
+    <dt>Backend storage account</dt><dd>{{ attempt.repo_owner or 'Unknown' }}</dd>
+    <dt>Immutable repository ID</dt><dd>{{ attempt.repo_id if attempt.repo_id is not none else 'Unknown — never inferred from its name' }}</dd>
+    <dt>Last recorded backend outcome</dt><dd>{{ attempt.backend_outcome }}</dd>
+  </dl>
+  <p class="help">{{ attempt.cleanup_notice }}</p>
+  {% if not attempt.retired_at %}
+  <div class="actions">
+    <form class="retire-creation-form" data-wiki="{{ attempt.wiki }}"><button type="submit" class="button danger">Retire attempt…</button></form>
+  </div>
+  {% endif %}
+</section>
+{% else %}
+<section class="empty">
+  <h2>No creation attempts are available.</h2>
+  <p class="muted">Interrupted wiki creations appear here for inspection or retirement.</p>
+</section>
+{% endfor %}
+<p class="help">Retirement removes the saved title and purpose and permanently reserves the name. It does not confirm storage deletion. A minimal cleanup record remains visible; unknown repository identities remain unknown. Backend cleanup requires an explicit identity-safe procedure.</p>
+{% endblock %}

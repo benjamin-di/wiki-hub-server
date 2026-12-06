@@ -1,11 +1,120 @@
 {% extends "base.html" %}
-{% block title %}{{ wiki.title }} · Wiki Hub{% endblock %}
+{% block title %}{{ wiki.label }} · Wiki Hub{% endblock %}
 {% block content %}
 <a class="back" href="/">← My wikis</a>
-<div class="page-top overview-top"><div><div class="eyebrow">Wiki overview</div><h1>{{ wiki.title }}</h1><p class="muted">{{ wiki.slug }}</p></div>{% if wiki.manage %}<div class="member-controls" id="overview-sharing"><a class="button" href="/wikis/{{ wiki.slug }}/access">Share</a><a class="button subtle" href="/wikis/{{ wiki.slug }}/settings">Settings</a></div>{% endif %}</div>
+<div class="page-top overview-top">
+  <div>
+    <p class="eyebrow">Wiki overview</p>
+    <h1 id="wiki-label">{{ wiki.label }}</h1>
+    <p class="muted small">{{ wiki.slug }} · <span id="wiki-ownership">{{ 'Owned by you · shared with ' ~ wiki.shared_count if wiki.is_owner else 'Shared by ' ~ wiki.owner.name }}</span></p>
+  </div>
+  {% if wiki.manage %}
+  <div class="member-controls" id="overview-sharing">
+    <a class="button primary" href="/wikis/{{ wiki.slug }}/access">Share</a>
+    <a class="button" href="/wikis/{{ wiki.slug }}/settings">Settings</a>
+  </div>
+  {% endif %}
+</div>
 <div id="message" class="status" role="status" aria-live="polite"></div>
-<p>{% if wiki.private %}<span class="pill" id="overview-access">Only you have access</span>{% else %}<span class="pill" id="overview-access">{{ 'Owner' if wiki.owner else labels[wiki.role] }}</span>{% endif %} <span class="help">A wiki link does not grant access.</span></p>
-{% if wiki.status == 'initializing' %}<div class="notice">Wiki creation is unfinished. Recover the original creation request with the CLI or API before adding sources. Your reserved name and any initial commit are preserved.</div>{% elif wiki.read_only %}<div class="notice">This wiki is archived or its archive update is pending. Its content is read only.</div>{% endif %}
+{% if wiki.manage and not wiki.read_only %}
+<details class="panel" id="rename-editor">
+  <summary>Rename wiki</summary>
+  <form id="rename-form" data-wiki="{{ wiki.slug }}" data-expected-title="{{ wiki.title }}">
+    <label for="rename-title">Title</label>
+    <input id="rename-title" maxlength="200" required value="{{ wiki.title }}">
+    <label class="checkbox rename-index"><input id="rename-index" type="checkbox" {% if update_index_default %}checked{% endif %}> Also update the wiki/index.md heading when it matches the old title</label>
+    <p class="help">The heading update publishes a normal content commit attributed to you and requires write access. Clear the checkbox to change only the title. The short name and folder path stay {{ wiki.slug }}.</p>
+    <div id="rename-error" class="status" role="alert"></div>
+    <div class="dialog-actions">
+      <button type="button" class="button" id="rename-cancel">Cancel</button>
+      <button class="button primary" type="submit">Save title</button>
+    </div>
+  </form>
+</details>
+{% endif %}
+<p>
+  {% if wiki.private %}<span class="pill" id="overview-access">Only you have access</span>{% else %}<span class="pill" id="overview-access">{{ 'Owner' if wiki.is_owner else labels[wiki.role] }}</span>{% endif %}
+  {% if wiki.status != 'ready' %}<span class="pill {{ 'pill-warning' if wiki.status in ['initializing', 'importing', 'archiving', 'reopening'] else '' }}">{{ wiki.state_label }}</span>{% endif %}
+  <span class="help">A wiki link does not grant access.</span>
+</p>
+{% if wiki.status == 'initializing' %}
+<div class="notice">Wiki creation is unfinished. Recover the original creation request with the CLI or API before adding sources. Your reserved name and any initial commit are preserved.</div>
+{% elif wiki.archived %}
+<div class="notice"><strong>{{ wiki.state_label }}</strong>. Nobody, including you and agents, can read this wiki’s content until a Manager reopens it. Members and access are preserved.{% if wiki.manage %} Use Settings to {{ 'retry the update' if wiki.status != 'archived' else 'reopen it' }}.{% else %} Ask a Manager to reopen it.{% endif %}</div>
+{% elif wiki.status == 'importing' %}
+<div class="notice">Importing… Content will be available when the import finishes.</div>
+{% endif %}
+{% if not wiki.archived %}
+{% if wiki.status == 'ready' %}
+{% if index_html %}
+<article class="panel markdown-body" aria-label="Wiki index">
+  {{ index_html | safe }}
+</article>
+{% endif %}
+{% if wiki_pages or output_files or reference_files %}
+<section class="panel" aria-labelledby="browse-heading">
+  <h2 id="browse-heading">Browse files</h2>
+  {% if wiki_pages %}
+  <details open>
+    <summary>Pages ({{ wiki_pages | length }})</summary>
+    <ul class="file-list">
+      {% for item in wiki_pages %}
+      <li><a href="/wikis/{{ wiki.slug }}/view?path={{ item.path | urlencode }}">{{ item.title or item.path }}</a> <span class="muted small"><code>{{ item.path }}</code></span></li>
+      {% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+  {% if output_files %}
+  <details>
+    <summary>Outputs ({{ output_files | length }})</summary>
+    <ul class="file-list">
+      {% for item in output_files %}
+      {% if item.readable %}
+      <li><a href="/wikis/{{ wiki.slug }}/view?path={{ item.path | urlencode }}">{{ item.title or item.path }}</a> <span class="muted small"><code>{{ item.path }}</code></span></li>
+      {% else %}
+      <li><span>{{ item.title or item.path }}</span> <span class="muted small"><code>{{ item.path }}</code> · Open in an authorized local copy</span></li>
+      {% endif %}
+      {% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+  {% if reference_files %}
+  <details>
+    <summary>Extracted references ({{ reference_files | length }})</summary>
+    <ul class="file-list">
+      {% for item in reference_files %}
+      <li><a href="/wikis/{{ wiki.slug }}/view?path={{ item.path | urlencode }}">{{ item.title or item.path }}</a> <span class="muted small"><code>{{ item.path }}</code></span></li>
+      {% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+</section>
+{% endif %}
+{% endif %}
+{% if hosted_sessions and wiki.local_copies and wiki.status == 'ready' %}
+<section class="panel" id="conversation-page" data-wiki="{{ wiki.slug }}" aria-labelledby="conversation-heading">
+  <h2 id="conversation-heading">Work with your wiki</h2>
+  <p class="muted">Your private hosted conversation uses the server’s managed model connection. Your current wiki permissions apply throughout.</p>
+  <div class="member-controls">
+    <button class="button primary" id="workspace-open" type="button">Open workspace</button>
+    <button class="button" id="conversation-resume" type="button" disabled>Resume conversation</button>
+    <button class="button" id="conversation-new" type="button" disabled>New empty conversation</button>
+    <button class="button" id="conversation-check" type="button" disabled>Check status</button>
+    <button class="button" id="conversation-cancel" type="button" disabled>Cancel turn</button>
+    <button class="button" id="workspace-stop" type="button" disabled>Stop workspace</button>
+  </div>
+  <p id="conversation-status" class="status" role="status" aria-live="polite">Open a workspace to begin.</p>
+  <div id="conversation-output" role="log" aria-label="Conversation output" aria-live="polite"></div>
+  <form id="conversation-form">
+    <label for="conversation-prompt">Your prompt</label>
+    <textarea id="conversation-prompt" rows="4" required disabled></textarea>
+    <p class="help">Up to 64 KiB of UTF-8 text. Interrupted or uncertain turns never replay automatically. Starting an empty conversation does not adopt retained edits or history.</p>
+    <div class="actions">
+      <button class="button primary" id="conversation-send" type="submit" disabled>Send prompt</button>
+    </div>
+  </form>
+</section>
+{% endif %}
 <div id="sources-page" data-wiki="{{ wiki.slug }}" data-subject="{{ person.subject }}" data-limit="{{ upload_limit }}">
 {% if not wiki.read_only and wiki.role != 'read' %}
 <section class="panel" aria-labelledby="source-heading">
@@ -13,18 +122,55 @@
   <p class="muted">Upload a document or paste a note. Your original is preserved; accepted content is organized and saved automatically.</p>
   <form id="source-form">
     <fieldset id="source-inputs"><legend class="search-label">Source</legend>
-      <div class="member-controls source-kinds"><label class="checkbox"><input type="radio" name="source-kind" value="file" checked> Upload a file</label><label class="checkbox"><input type="radio" name="source-kind" value="text"> Paste text</label></div>
-      <div id="source-file-fields"><label for="source-file">File</label><input id="source-file" type="file" required><p class="help">Documents, images, emails and text files. Maximum {{ (upload_limit / 1024 / 1024)|round(1) }} MB per source.</p></div>
-      <div id="source-text-fields" hidden><label for="source-name">Source name</label><input id="source-name" maxlength="100" placeholder="Meeting notes" disabled><p class="help">Saved as a text file alongside your wiki's sources.</p><label for="source-text">Text</label><textarea id="source-text" rows="7" disabled></textarea></div>
+      <div class="member-controls source-kinds">
+        <label class="checkbox"><input type="radio" name="source-kind" value="file" checked> Upload a file</label>
+        <label class="checkbox"><input type="radio" name="source-kind" value="text"> Paste text</label>
+      </div>
+      <div id="source-file-fields">
+        <label for="source-file">File</label>
+        <input id="source-file" type="file" required>
+        <p class="help">Documents, images, emails and text files. Maximum {{ (upload_limit / 1024 / 1024)|round(1) }} MB per source.</p>
+      </div>
+      <div id="source-text-fields" hidden>
+        <label for="source-name">Source name</label>
+        <input id="source-name" maxlength="100" placeholder="Meeting notes" disabled>
+        <p class="help">Saved as a text file alongside your wiki's sources.</p>
+        <label for="source-text">Text</label>
+        <textarea id="source-text" rows="7" disabled></textarea>
+      </div>
+      <label for="source-folder">Folder (optional)</label>
+      <input id="source-folder" list="source-folders" placeholder="raw/notes/" aria-describedby="source-folder-help">
+      <datalist id="source-folders"></datalist>
+      <p id="source-folder-help" class="help">Leave blank for automatic filing. Use an existing folder or add one level below it.</p>
     </fieldset>
     <div id="source-message" class="status" role="status" aria-live="polite"></div>
-    <div class="member-controls source-actions"><button id="source-submit" class="button primary" type="submit">Add source</button><button id="source-check" class="button" type="button" hidden>Check submission</button><button id="source-different" class="button subtle" type="button" hidden>Add a different source</button></div>
+    <div class="member-controls source-actions">
+      <button id="source-submit" class="button primary" type="submit">Add source</button>
+      <button id="source-check" class="button" type="button" hidden>Check submission</button>
+      <button id="source-different" class="button subtle" type="button" hidden>Add a different source</button>
+    </div>
   </form>
 </section>
 {% endif %}
-<section class="panel" aria-labelledby="sources-heading"><div class="section-top"><h2 id="sources-heading">Recent source activity</h2><button class="button" id="sources-refresh" type="button">Refresh status</button></div><p id="sources-error" class="status" role="status"></p><div id="source-jobs" aria-live="polite"><p class="muted">Loading source activity…</p></div><p class="help">Failed or interrupted sources stay visible for review. Checking status never reruns the model.</p></section>
+<section class="panel" aria-labelledby="sources-heading">
+  <div class="section-top">
+    <h2 id="sources-heading">Recent source activity</h2>
+    <button class="button btn-xs" id="sources-refresh" type="button">Refresh status</button>
+  </div>
+  <p id="sources-error" class="status" role="status"></p>
+  <div id="source-jobs" aria-live="polite"><p class="muted">Loading source activity…</p></div>
+  <p class="help">Failed or interrupted sources stay visible for review. Checking status never reruns the model.</p>
+</section>
 </div>
-<details class="panel"><summary>How it works · example walkthrough</summary><p>For example, add a workshop note that says “Doors open at 09:30.” Wiki Hub keeps the original, extracts a faithful reference and organizes a page with source citations. Later, a connected app can answer when the doors open and show its source.</p><p class="help">This is a fictional example, kept here in Help. It is never added to your wiki.</p></details>
-<section class="panel"><h2>Use this wiki</h2><p class="muted">Connect through the Wiki CLI, your configured network drive or an agent with explicit access.</p><pre><code>wiki search {{ wiki.slug }} "your question"
-wiki read {{ wiki.slug }} wiki/index.md</code></pre><p class="help">Your current permissions apply to every connection. Managed Git copies and network drive access are {{ 'allowed by your current copy settings' if wiki.local_copies else 'unavailable under your current copy settings' }}.</p></section>
+<details class="panel">
+  <summary>How it works · example walkthrough</summary>
+  <p>For example, add a workshop note that says “Doors open at 09:30.” Wiki Hub keeps the original, extracts a faithful reference and organizes a page with source citations. Later, a connected app can answer when the doors open and show its source.</p>
+  <p class="help">This is a fictional example, kept here in Help. It is never added to your wiki.</p>
+</details>
+<section class="panel">
+  <h2>Use this wiki</h2>
+  <p class="muted">{% if dav_enabled %}Open this wiki in Explorer or Finder with <a href="/desktop">OpenCloud Desktop</a>, or connect through your <a href="/connections">configured connections</a> or an <a href="/agents">authorized AI app</a>.{% else %}Connect through your <a href="/connections">configured connections</a> or an <a href="/agents">authorized AI app</a>.{% endif %}</p>
+  <p class="help">Your current permissions apply to every connection. {% if dav_enabled %}Desktop sync, managed Git copies, and network drive access{% else %}Managed Git copies and network drive access{% endif %} are {{ 'allowed by your current copy settings' if wiki.local_copies else 'unavailable under your current copy settings' }}.</p>
+</section>
+{% endif %}
 {% endblock %}

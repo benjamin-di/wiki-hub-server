@@ -1,0 +1,6687 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "Revision 5 candidate. Relational/temporal acceptance equality, authority and UTF-8/serialized byte bounds in README.md are mandatory in addition to JSON Schema syntax validation.",
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "session": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{16}$"
+    },
+    "runtime": {
+      "type": "string",
+      "pattern": "^wr[1-9][0-9]{0,4}$"
+    },
+    "slug": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,62}$"
+    },
+    "sha": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "git": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "owner": {
+      "type": "object",
+      "properties": {
+        "issuer": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "subject": {
+          "type": "string",
+          "maxLength": 255
+        }
+      },
+      "required": [
+        "issuer",
+        "subject"
+      ],
+      "additionalProperties": false
+    },
+    "workspace": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/session"
+        },
+        "wiki": {
+          "$ref": "#/$defs/slug"
+        },
+        "mode": {
+          "enum": [
+            "read",
+            "write"
+          ]
+        }
+      },
+      "required": [
+        "session",
+        "wiki",
+        "mode"
+      ],
+      "additionalProperties": false
+    },
+    "desired": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "const": "wiki-hub.runtime-desired/2"
+        },
+        "runtime": {
+          "$ref": "#/$defs/runtime"
+        },
+        "owner": {
+          "$ref": "#/$defs/owner"
+        },
+        "profile": {
+          "enum": [
+            "wiki",
+            "development"
+          ]
+        },
+        "epoch": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "retiring_epochs": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "maxItems": 1000
+        },
+        "generation": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "issued_at": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "expires_at": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "state": {
+          "enum": [
+            "running",
+            "stopped"
+          ]
+        },
+        "group": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "$ref": "#/$defs/runtime"
+            },
+            "gid": {
+              "type": "integer",
+              "minimum": 800001
+            }
+          },
+          "required": [
+            "name",
+            "gid"
+          ],
+          "additionalProperties": false
+        },
+        "account": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^ws[1-9][0-9]{0,4}$"
+                },
+                "uid": {
+                  "type": "integer",
+                  "minimum": 900001
+                }
+              },
+              "required": [
+                "name",
+                "uid"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "workspaces": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/workspace"
+          },
+          "maxItems": 1000
+        }
+      },
+      "required": [
+        "schema",
+        "runtime",
+        "owner",
+        "profile",
+        "epoch",
+        "retiring_epochs",
+        "generation",
+        "issued_at",
+        "expires_at",
+        "state",
+        "group",
+        "account",
+        "workspaces"
+      ],
+      "additionalProperties": false
+    },
+    "receipt": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "const": "fleet-runtime.receipt/2"
+        },
+        "runtime": {
+          "$ref": "#/$defs/runtime"
+        },
+        "epoch": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "applied_generation": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "inspected_at": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "state": {
+          "enum": [
+            "running",
+            "absent",
+            "pending"
+          ]
+        },
+        "container_absent": {
+          "type": "boolean"
+        },
+        "mount_client_absent": {
+          "type": "boolean"
+        },
+        "expiry_armed_until": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "runtime_present",
+              "mount_client_present",
+              "observation_stale",
+              "enforcement_failed"
+            ]
+          },
+          "maxItems": 1000
+        }
+      },
+      "required": [
+        "schema",
+        "runtime",
+        "epoch",
+        "applied_generation",
+        "inspected_at",
+        "state",
+        "container_absent",
+        "mount_client_absent",
+        "expiry_armed_until",
+        "reasons"
+      ],
+      "additionalProperties": false
+    },
+    "readiness": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "const": "fleet-runtime.control-ready/1"
+        },
+        "runtime": {
+          "$ref": "#/$defs/runtime"
+        },
+        "session": {
+          "$ref": "#/$defs/session"
+        },
+        "epoch": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "applied_generation": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "observed_at": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "state": {
+          "enum": [
+            "ready",
+            "unavailable"
+          ]
+        },
+        "reason": {
+          "enum": [
+            "none",
+            "runtime_unavailable",
+            "proxy_unavailable",
+            "recovery_pending",
+            "store_full",
+            "admission_denied"
+          ]
+        }
+      },
+      "required": [
+        "schema",
+        "runtime",
+        "session",
+        "epoch",
+        "applied_generation",
+        "observed_at",
+        "state",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "turn": {
+      "type": "object",
+      "properties": {
+        "conversation": {
+          "$ref": "#/$defs/id"
+        },
+        "turn": {
+          "$ref": "#/$defs/id"
+        },
+        "state": {
+          "enum": [
+            "accepted",
+            "running",
+            "completed",
+            "failed",
+            "cancelled",
+            "interrupted",
+            "uncertain"
+          ]
+        },
+        "reason": {
+          "enum": [
+            "none",
+            "cli_failed",
+            "deadline",
+            "output_limit",
+            "store_full",
+            "cancelled",
+            "restarted",
+            "dispatch_unknown",
+            "authority_lost"
+          ]
+        },
+        "acceptance": {
+          "$ref": "#/$defs/acceptance_context"
+        }
+      },
+      "required": [
+        "conversation",
+        "turn",
+        "state",
+        "reason",
+        "acceptance"
+      ],
+      "additionalProperties": false
+    },
+    "conversation": {
+      "type": "object",
+      "properties": {
+        "conversation": {
+          "$ref": "#/$defs/id"
+        },
+        "active_turn": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/turn"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last_sequence": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "context_epoch": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "conversation",
+        "active_turn",
+        "last_sequence",
+        "context_epoch"
+      ],
+      "additionalProperties": false
+    },
+    "ack": {
+      "type": "object",
+      "properties": {
+        "acknowledged": {
+          "const": true
+        }
+      },
+      "required": [
+        "acknowledged"
+      ],
+      "additionalProperties": false
+    },
+    "event": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "wiki-hub.runtime-event/1"
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            },
+            "sequence": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "created_at": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "type": {
+              "const": "state"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "enum": [
+                    "accepted",
+                    "running",
+                    "completed",
+                    "failed",
+                    "cancelled",
+                    "interrupted",
+                    "uncertain"
+                  ]
+                },
+                "reason": {
+                  "enum": [
+                    "none",
+                    "cli_failed",
+                    "deadline",
+                    "output_limit",
+                    "store_full",
+                    "cancelled",
+                    "restarted",
+                    "dispatch_unknown",
+                    "authority_lost"
+                  ]
+                }
+              },
+              "required": [
+                "state",
+                "reason"
+              ],
+              "additionalProperties": false
+            },
+            "acceptance": {
+              "$ref": "#/$defs/acceptance_context"
+            }
+          },
+          "required": [
+            "schema",
+            "conversation",
+            "turn",
+            "sequence",
+            "created_at",
+            "type",
+            "payload",
+            "acceptance"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "wiki-hub.runtime-event/1"
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            },
+            "sequence": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "created_at": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "type": {
+              "const": "text"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string",
+                  "maxLength": 8192
+                }
+              },
+              "required": [
+                "text"
+              ],
+              "additionalProperties": false
+            },
+            "acceptance": {
+              "$ref": "#/$defs/acceptance_context"
+            }
+          },
+          "required": [
+            "schema",
+            "conversation",
+            "turn",
+            "sequence",
+            "created_at",
+            "type",
+            "payload",
+            "acceptance"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "batch": {
+      "type": "object",
+      "properties": {
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/event"
+          },
+          "maxItems": 1024
+        },
+        "next": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "has_more": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "events",
+        "next",
+        "has_more"
+      ],
+      "additionalProperties": false
+    },
+    "control_request": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "wiki-hub.runtime-control/1"
+            },
+            "operation": {
+              "const": "open"
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "new_conversation": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "new_conversation"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "wiki-hub.runtime-control/1"
+            },
+            "operation": {
+              "const": "status"
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "conversation"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "wiki-hub.runtime-control/1"
+            },
+            "operation": {
+              "const": "submit"
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "prompt": {
+              "type": "string",
+              "maxLength": 65536
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "conversation",
+            "prompt"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "wiki-hub.runtime-control/1"
+            },
+            "operation": {
+              "const": "events"
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "after": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "conversation",
+            "after"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "wiki-hub.runtime-control/1"
+            },
+            "operation": {
+              "const": "cancel"
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "conversation",
+            "turn"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "wiki-hub.runtime-control/1"
+            },
+            "operation": {
+              "const": "stop"
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "control_result": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "wiki-hub.runtime-control-result/1"
+            },
+            "operation": {
+              "const": "open"
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "result": {
+              "$ref": "#/$defs/conversation"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "wiki-hub.runtime-control-result/1"
+            },
+            "operation": {
+              "const": "status"
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "result": {
+              "$ref": "#/$defs/conversation"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "wiki-hub.runtime-control-result/1"
+            },
+            "operation": {
+              "const": "submit"
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "result": {
+              "$ref": "#/$defs/turn"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "wiki-hub.runtime-control-result/1"
+            },
+            "operation": {
+              "const": "events"
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "result": {
+              "$ref": "#/$defs/batch"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "wiki-hub.runtime-control-result/1"
+            },
+            "operation": {
+              "const": "cancel"
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "result": {
+              "$ref": "#/$defs/ack"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "wiki-hub.runtime-control-result/1"
+            },
+            "operation": {
+              "const": "stop"
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "result": {
+              "$ref": "#/$defs/ack"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "result"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "control_error": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "wiki-hub.runtime-control-error/1"
+            },
+            "operation": {
+              "enum": [
+                "open",
+                "status",
+                "submit",
+                "events",
+                "cancel",
+                "stop"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "malformed"
+            },
+            "retryable": {
+              "const": false
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "wiki-hub.runtime-control-error/1"
+            },
+            "operation": {
+              "enum": [
+                "open",
+                "status",
+                "submit",
+                "events",
+                "cancel",
+                "stop"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "unsupported_schema"
+            },
+            "retryable": {
+              "const": false
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "wiki-hub.runtime-control-error/1"
+            },
+            "operation": {
+              "enum": [
+                "open",
+                "status",
+                "submit",
+                "events",
+                "cancel",
+                "stop"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "bounds"
+            },
+            "retryable": {
+              "const": false
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "wiki-hub.runtime-control-error/1"
+            },
+            "operation": {
+              "enum": [
+                "open",
+                "status",
+                "submit",
+                "events",
+                "cancel",
+                "stop"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "authority_denied"
+            },
+            "retryable": {
+              "const": false
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "wiki-hub.runtime-control-error/1"
+            },
+            "operation": {
+              "enum": [
+                "open",
+                "status",
+                "submit",
+                "events",
+                "cancel",
+                "stop"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "admission_denied"
+            },
+            "retryable": {
+              "const": false
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "wiki-hub.runtime-control-error/1"
+            },
+            "operation": {
+              "enum": [
+                "open",
+                "status",
+                "submit",
+                "events",
+                "cancel",
+                "stop"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "not_found"
+            },
+            "retryable": {
+              "const": false
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "wiki-hub.runtime-control-error/1"
+            },
+            "operation": {
+              "enum": [
+                "open",
+                "status",
+                "submit",
+                "events",
+                "cancel",
+                "stop"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "stale_authority"
+            },
+            "retryable": {
+              "const": false
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "wiki-hub.runtime-control-error/1"
+            },
+            "operation": {
+              "enum": [
+                "open",
+                "status",
+                "submit",
+                "events",
+                "cancel",
+                "stop"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "conflict"
+            },
+            "retryable": {
+              "const": false
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "wiki-hub.runtime-control-error/1"
+            },
+            "operation": {
+              "enum": [
+                "open",
+                "status",
+                "submit",
+                "events",
+                "cancel",
+                "stop"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "cursor_invalid"
+            },
+            "retryable": {
+              "const": false
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "wiki-hub.runtime-control-error/1"
+            },
+            "operation": {
+              "enum": [
+                "open",
+                "status",
+                "submit",
+                "events",
+                "cancel",
+                "stop"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "busy"
+            },
+            "retryable": {
+              "const": true
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "wiki-hub.runtime-control-error/1"
+            },
+            "operation": {
+              "enum": [
+                "open",
+                "status",
+                "submit",
+                "events",
+                "cancel",
+                "stop"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "rate_limited"
+            },
+            "retryable": {
+              "const": true
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "wiki-hub.runtime-control-error/1"
+            },
+            "operation": {
+              "enum": [
+                "open",
+                "status",
+                "submit",
+                "events",
+                "cancel",
+                "stop"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "unavailable"
+            },
+            "retryable": {
+              "const": true
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "wiki-hub.runtime-control-error/1"
+            },
+            "operation": {
+              "enum": [
+                "open",
+                "status",
+                "submit",
+                "events",
+                "cancel",
+                "stop"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "store_full"
+            },
+            "retryable": {
+              "const": true
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "wiki-hub.runtime-control-error/1"
+            },
+            "operation": {
+              "enum": [
+                "open",
+                "status",
+                "submit",
+                "events",
+                "cancel",
+                "stop"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "recovery_pending"
+            },
+            "retryable": {
+              "const": true
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "execute_request": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.execute/1"
+            },
+            "operation": {
+              "const": "start"
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            },
+            "prompt": {
+              "type": "string",
+              "maxLength": 65536
+            },
+            "capability": {
+              "$ref": "#/$defs/grant"
+            },
+            "acceptance": {
+              "$ref": "#/$defs/acceptance_context"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "conversation",
+            "turn",
+            "prompt",
+            "capability",
+            "acceptance"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.execute/1"
+            },
+            "operation": {
+              "const": "status"
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "conversation",
+            "turn"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.execute/1"
+            },
+            "operation": {
+              "const": "events"
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            },
+            "after_local": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "conversation",
+            "turn",
+            "after_local"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.execute/1"
+            },
+            "operation": {
+              "const": "cancel"
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "conversation",
+            "turn"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.execute/1"
+            },
+            "operation": {
+              "const": "probe"
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.execute/1"
+            },
+            "operation": {
+              "const": "refresh"
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            },
+            "capability": {
+              "$ref": "#/$defs/grant"
+            },
+            "acceptance": {
+              "$ref": "#/$defs/acceptance_context"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "conversation",
+            "turn",
+            "capability",
+            "acceptance"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "execute_result": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.execute-result/1"
+            },
+            "operation": {
+              "const": "start"
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            },
+            "result": {
+              "$ref": "#/$defs/turn"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "conversation",
+            "turn",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.execute-result/1"
+            },
+            "operation": {
+              "const": "status"
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            },
+            "result": {
+              "$ref": "#/$defs/turn"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "conversation",
+            "turn",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.execute-result/1"
+            },
+            "operation": {
+              "const": "events"
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            },
+            "result": {
+              "$ref": "#/$defs/execution_batch"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "conversation",
+            "turn",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.execute-result/1"
+            },
+            "operation": {
+              "const": "cancel"
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            },
+            "result": {
+              "$ref": "#/$defs/ack"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "conversation",
+            "turn",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.execute-result/1"
+            },
+            "operation": {
+              "const": "probe"
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "result": {
+              "$ref": "#/$defs/ready"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.execute-result/1"
+            },
+            "operation": {
+              "const": "refresh"
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            },
+            "result": {
+              "$ref": "#/$defs/ack"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "conversation",
+            "turn",
+            "result"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "execute_error": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.execute-error/1"
+            },
+            "operation": {
+              "enum": [
+                "start",
+                "status",
+                "events",
+                "cancel",
+                "refresh"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "malformed"
+            },
+            "retryable": {
+              "const": false
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable",
+            "conversation",
+            "turn"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.execute-error/1"
+            },
+            "operation": {
+              "enum": [
+                "start",
+                "status",
+                "events",
+                "cancel",
+                "refresh"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "unsupported_schema"
+            },
+            "retryable": {
+              "const": false
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable",
+            "conversation",
+            "turn"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.execute-error/1"
+            },
+            "operation": {
+              "enum": [
+                "start",
+                "status",
+                "events",
+                "cancel",
+                "refresh"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "bounds"
+            },
+            "retryable": {
+              "const": false
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable",
+            "conversation",
+            "turn"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.execute-error/1"
+            },
+            "operation": {
+              "enum": [
+                "start",
+                "status",
+                "events",
+                "cancel",
+                "refresh"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "authority_denied"
+            },
+            "retryable": {
+              "const": false
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable",
+            "conversation",
+            "turn"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.execute-error/1"
+            },
+            "operation": {
+              "enum": [
+                "start",
+                "status",
+                "events",
+                "cancel",
+                "refresh"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "admission_denied"
+            },
+            "retryable": {
+              "const": false
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable",
+            "conversation",
+            "turn"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.execute-error/1"
+            },
+            "operation": {
+              "enum": [
+                "start",
+                "status",
+                "events",
+                "cancel",
+                "refresh"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "not_found"
+            },
+            "retryable": {
+              "const": false
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable",
+            "conversation",
+            "turn"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.execute-error/1"
+            },
+            "operation": {
+              "enum": [
+                "start",
+                "status",
+                "events",
+                "cancel",
+                "refresh"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "stale_authority"
+            },
+            "retryable": {
+              "const": false
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable",
+            "conversation",
+            "turn"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.execute-error/1"
+            },
+            "operation": {
+              "enum": [
+                "start",
+                "status",
+                "events",
+                "cancel",
+                "refresh"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "conflict"
+            },
+            "retryable": {
+              "const": false
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable",
+            "conversation",
+            "turn"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.execute-error/1"
+            },
+            "operation": {
+              "enum": [
+                "start",
+                "status",
+                "events",
+                "cancel",
+                "refresh"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "cursor_invalid"
+            },
+            "retryable": {
+              "const": false
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable",
+            "conversation",
+            "turn"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.execute-error/1"
+            },
+            "operation": {
+              "enum": [
+                "start",
+                "status",
+                "events",
+                "cancel",
+                "refresh"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "busy"
+            },
+            "retryable": {
+              "const": true
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable",
+            "conversation",
+            "turn"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.execute-error/1"
+            },
+            "operation": {
+              "enum": [
+                "start",
+                "status",
+                "events",
+                "cancel",
+                "refresh"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "rate_limited"
+            },
+            "retryable": {
+              "const": true
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable",
+            "conversation",
+            "turn"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.execute-error/1"
+            },
+            "operation": {
+              "enum": [
+                "start",
+                "status",
+                "events",
+                "cancel",
+                "refresh"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "unavailable"
+            },
+            "retryable": {
+              "const": true
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable",
+            "conversation",
+            "turn"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.execute-error/1"
+            },
+            "operation": {
+              "enum": [
+                "start",
+                "status",
+                "events",
+                "cancel",
+                "refresh"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "store_full"
+            },
+            "retryable": {
+              "const": true
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable",
+            "conversation",
+            "turn"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.execute-error/1"
+            },
+            "operation": {
+              "enum": [
+                "start",
+                "status",
+                "events",
+                "cancel",
+                "refresh"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "recovery_pending"
+            },
+            "retryable": {
+              "const": true
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable",
+            "conversation",
+            "turn"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.execute-error/1"
+            },
+            "operation": {
+              "enum": [
+                "probe"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "malformed"
+            },
+            "retryable": {
+              "const": false
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.execute-error/1"
+            },
+            "operation": {
+              "enum": [
+                "probe"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "unsupported_schema"
+            },
+            "retryable": {
+              "const": false
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.execute-error/1"
+            },
+            "operation": {
+              "enum": [
+                "probe"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "bounds"
+            },
+            "retryable": {
+              "const": false
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.execute-error/1"
+            },
+            "operation": {
+              "enum": [
+                "probe"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "authority_denied"
+            },
+            "retryable": {
+              "const": false
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.execute-error/1"
+            },
+            "operation": {
+              "enum": [
+                "probe"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "admission_denied"
+            },
+            "retryable": {
+              "const": false
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.execute-error/1"
+            },
+            "operation": {
+              "enum": [
+                "probe"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "not_found"
+            },
+            "retryable": {
+              "const": false
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.execute-error/1"
+            },
+            "operation": {
+              "enum": [
+                "probe"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "stale_authority"
+            },
+            "retryable": {
+              "const": false
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.execute-error/1"
+            },
+            "operation": {
+              "enum": [
+                "probe"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "conflict"
+            },
+            "retryable": {
+              "const": false
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.execute-error/1"
+            },
+            "operation": {
+              "enum": [
+                "probe"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "cursor_invalid"
+            },
+            "retryable": {
+              "const": false
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.execute-error/1"
+            },
+            "operation": {
+              "enum": [
+                "probe"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "busy"
+            },
+            "retryable": {
+              "const": true
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.execute-error/1"
+            },
+            "operation": {
+              "enum": [
+                "probe"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "rate_limited"
+            },
+            "retryable": {
+              "const": true
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.execute-error/1"
+            },
+            "operation": {
+              "enum": [
+                "probe"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "unavailable"
+            },
+            "retryable": {
+              "const": true
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.execute-error/1"
+            },
+            "operation": {
+              "enum": [
+                "probe"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "store_full"
+            },
+            "retryable": {
+              "const": true
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.execute-error/1"
+            },
+            "operation": {
+              "enum": [
+                "probe"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "recovery_pending"
+            },
+            "retryable": {
+              "const": true
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "issue_request": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.inference-issue/1"
+            },
+            "operation": {
+              "const": "issue"
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            },
+            "acceptance": {
+              "$ref": "#/$defs/acceptance_context"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "conversation",
+            "turn",
+            "acceptance"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.inference-issue/1"
+            },
+            "operation": {
+              "const": "renew"
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            },
+            "capability_id": {
+              "$ref": "#/$defs/id"
+            },
+            "acceptance": {
+              "$ref": "#/$defs/acceptance_context"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "conversation",
+            "turn",
+            "capability_id",
+            "acceptance"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.inference-issue/1"
+            },
+            "operation": {
+              "const": "revoke"
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            },
+            "capability_id": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "conversation",
+            "turn",
+            "capability_id"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.inference-issue/1"
+            },
+            "operation": {
+              "const": "probe"
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "grant": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "const": "fleet-runtime.inference-grant/1"
+        },
+        "capability_id": {
+          "$ref": "#/$defs/id"
+        },
+        "token": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        },
+        "audience": {
+          "const": "hosted-claude-inference"
+        },
+        "runtime": {
+          "$ref": "#/$defs/runtime"
+        },
+        "session": {
+          "$ref": "#/$defs/session"
+        },
+        "epoch": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "generation": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "conversation": {
+          "$ref": "#/$defs/id"
+        },
+        "turn": {
+          "$ref": "#/$defs/id"
+        },
+        "issued_at": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "expires_at": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "model": {
+          "const": "claude-sonnet-4-6"
+        },
+        "api": {
+          "const": "anthropic-messages"
+        },
+        "acceptance": {
+          "$ref": "#/$defs/acceptance_context"
+        }
+      },
+      "required": [
+        "schema",
+        "capability_id",
+        "token",
+        "audience",
+        "runtime",
+        "session",
+        "epoch",
+        "generation",
+        "conversation",
+        "turn",
+        "issued_at",
+        "expires_at",
+        "model",
+        "api",
+        "acceptance"
+      ],
+      "additionalProperties": false
+    },
+    "issue_result": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.inference-result/1"
+            },
+            "operation": {
+              "const": "issue"
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            },
+            "result": {
+              "$ref": "#/$defs/grant"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "conversation",
+            "turn",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.inference-result/1"
+            },
+            "operation": {
+              "const": "renew"
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            },
+            "result": {
+              "$ref": "#/$defs/grant"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "conversation",
+            "turn",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.inference-result/1"
+            },
+            "operation": {
+              "const": "revoke"
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            },
+            "result": {
+              "$ref": "#/$defs/ack"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "conversation",
+            "turn",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.inference-result/1"
+            },
+            "operation": {
+              "const": "probe"
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "result": {
+              "$ref": "#/$defs/ready"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "result"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "issue_error": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.inference-error/1"
+            },
+            "operation": {
+              "enum": [
+                "issue",
+                "renew",
+                "revoke"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "malformed"
+            },
+            "retryable": {
+              "const": false
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable",
+            "conversation",
+            "turn"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.inference-error/1"
+            },
+            "operation": {
+              "enum": [
+                "issue",
+                "renew",
+                "revoke"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "unsupported_schema"
+            },
+            "retryable": {
+              "const": false
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable",
+            "conversation",
+            "turn"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.inference-error/1"
+            },
+            "operation": {
+              "enum": [
+                "issue",
+                "renew",
+                "revoke"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "bounds"
+            },
+            "retryable": {
+              "const": false
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable",
+            "conversation",
+            "turn"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.inference-error/1"
+            },
+            "operation": {
+              "enum": [
+                "issue",
+                "renew",
+                "revoke"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "authority_denied"
+            },
+            "retryable": {
+              "const": false
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable",
+            "conversation",
+            "turn"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.inference-error/1"
+            },
+            "operation": {
+              "enum": [
+                "issue",
+                "renew",
+                "revoke"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "admission_denied"
+            },
+            "retryable": {
+              "const": false
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable",
+            "conversation",
+            "turn"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.inference-error/1"
+            },
+            "operation": {
+              "enum": [
+                "issue",
+                "renew",
+                "revoke"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "not_found"
+            },
+            "retryable": {
+              "const": false
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable",
+            "conversation",
+            "turn"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.inference-error/1"
+            },
+            "operation": {
+              "enum": [
+                "issue",
+                "renew",
+                "revoke"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "stale_authority"
+            },
+            "retryable": {
+              "const": false
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable",
+            "conversation",
+            "turn"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.inference-error/1"
+            },
+            "operation": {
+              "enum": [
+                "issue",
+                "renew",
+                "revoke"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "conflict"
+            },
+            "retryable": {
+              "const": false
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable",
+            "conversation",
+            "turn"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.inference-error/1"
+            },
+            "operation": {
+              "enum": [
+                "issue",
+                "renew",
+                "revoke"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "cursor_invalid"
+            },
+            "retryable": {
+              "const": false
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable",
+            "conversation",
+            "turn"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.inference-error/1"
+            },
+            "operation": {
+              "enum": [
+                "issue",
+                "renew",
+                "revoke"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "busy"
+            },
+            "retryable": {
+              "const": true
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable",
+            "conversation",
+            "turn"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.inference-error/1"
+            },
+            "operation": {
+              "enum": [
+                "issue",
+                "renew",
+                "revoke"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "rate_limited"
+            },
+            "retryable": {
+              "const": true
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable",
+            "conversation",
+            "turn"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.inference-error/1"
+            },
+            "operation": {
+              "enum": [
+                "issue",
+                "renew",
+                "revoke"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "unavailable"
+            },
+            "retryable": {
+              "const": true
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable",
+            "conversation",
+            "turn"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.inference-error/1"
+            },
+            "operation": {
+              "enum": [
+                "issue",
+                "renew",
+                "revoke"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "store_full"
+            },
+            "retryable": {
+              "const": true
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable",
+            "conversation",
+            "turn"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.inference-error/1"
+            },
+            "operation": {
+              "enum": [
+                "issue",
+                "renew",
+                "revoke"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "recovery_pending"
+            },
+            "retryable": {
+              "const": true
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable",
+            "conversation",
+            "turn"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.inference-error/1"
+            },
+            "operation": {
+              "enum": [
+                "probe"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "malformed"
+            },
+            "retryable": {
+              "const": false
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.inference-error/1"
+            },
+            "operation": {
+              "enum": [
+                "probe"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "unsupported_schema"
+            },
+            "retryable": {
+              "const": false
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.inference-error/1"
+            },
+            "operation": {
+              "enum": [
+                "probe"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "bounds"
+            },
+            "retryable": {
+              "const": false
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.inference-error/1"
+            },
+            "operation": {
+              "enum": [
+                "probe"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "authority_denied"
+            },
+            "retryable": {
+              "const": false
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.inference-error/1"
+            },
+            "operation": {
+              "enum": [
+                "probe"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "admission_denied"
+            },
+            "retryable": {
+              "const": false
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.inference-error/1"
+            },
+            "operation": {
+              "enum": [
+                "probe"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "not_found"
+            },
+            "retryable": {
+              "const": false
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.inference-error/1"
+            },
+            "operation": {
+              "enum": [
+                "probe"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "stale_authority"
+            },
+            "retryable": {
+              "const": false
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.inference-error/1"
+            },
+            "operation": {
+              "enum": [
+                "probe"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "conflict"
+            },
+            "retryable": {
+              "const": false
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.inference-error/1"
+            },
+            "operation": {
+              "enum": [
+                "probe"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "cursor_invalid"
+            },
+            "retryable": {
+              "const": false
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.inference-error/1"
+            },
+            "operation": {
+              "enum": [
+                "probe"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "busy"
+            },
+            "retryable": {
+              "const": true
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.inference-error/1"
+            },
+            "operation": {
+              "enum": [
+                "probe"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "rate_limited"
+            },
+            "retryable": {
+              "const": true
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.inference-error/1"
+            },
+            "operation": {
+              "enum": [
+                "probe"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "unavailable"
+            },
+            "retryable": {
+              "const": true
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.inference-error/1"
+            },
+            "operation": {
+              "enum": [
+                "probe"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "store_full"
+            },
+            "retryable": {
+              "const": true
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.inference-error/1"
+            },
+            "operation": {
+              "enum": [
+                "probe"
+              ]
+            },
+            "request_id": {
+              "$ref": "#/$defs/id"
+            },
+            "runtime": {
+              "$ref": "#/$defs/runtime"
+            },
+            "session": {
+              "$ref": "#/$defs/session"
+            },
+            "epoch": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "code": {
+              "const": "recovery_pending"
+            },
+            "retryable": {
+              "const": true
+            }
+          },
+          "required": [
+            "schema",
+            "operation",
+            "request_id",
+            "runtime",
+            "session",
+            "epoch",
+            "generation",
+            "code",
+            "retryable"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "artifacts": {
+      "type": "object",
+      "properties": {
+        "runtime_source": {
+          "$ref": "#/$defs/git"
+        },
+        "hub_source": {
+          "$ref": "#/$defs/git"
+        },
+        "infra_source": {
+          "$ref": "#/$defs/git"
+        },
+        "runtime_image": {
+          "$ref": "#/$defs/digest"
+        },
+        "containing_image": {
+          "$ref": "#/$defs/digest"
+        },
+        "runtime_image_check": {
+          "$ref": "#/$defs/sha"
+        },
+        "storage_config_sha256": {
+          "$ref": "#/$defs/sha"
+        }
+      },
+      "required": [
+        "runtime_source",
+        "hub_source",
+        "infra_source",
+        "runtime_image",
+        "containing_image",
+        "runtime_image_check",
+        "storage_config_sha256"
+      ],
+      "additionalProperties": false
+    },
+    "evidence": {
+      "type": "object",
+      "properties": {
+        "isolation": {
+          "$ref": "#/$defs/sha"
+        },
+        "inference": {
+          "$ref": "#/$defs/sha"
+        },
+        "attribution": {
+          "$ref": "#/$defs/sha"
+        },
+        "expiry": {
+          "$ref": "#/$defs/sha"
+        },
+        "revocation": {
+          "$ref": "#/$defs/sha"
+        },
+        "restart": {
+          "$ref": "#/$defs/sha"
+        },
+        "recovery": {
+          "$ref": "#/$defs/sha"
+        },
+        "storage": {
+          "$ref": "#/$defs/sha"
+        },
+        "image": {
+          "$ref": "#/$defs/sha"
+        },
+        "legacy_migration": {
+          "$ref": "#/$defs/sha"
+        }
+      },
+      "required": [
+        "isolation",
+        "inference",
+        "attribution",
+        "expiry",
+        "revocation",
+        "restart",
+        "recovery",
+        "storage",
+        "image",
+        "legacy_migration"
+      ],
+      "additionalProperties": false
+    },
+    "admission": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "const": "fleet-runtime.admission/1"
+        },
+        "mode": {
+          "enum": [
+            "disabled",
+            "acceptance",
+            "general"
+          ]
+        },
+        "issued_at": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "expires_at": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "contract_revision": {
+          "const": 5
+        },
+        "fixtures_sha256": {
+          "$ref": "#/$defs/sha"
+        },
+        "artifacts": {
+          "$ref": "#/$defs/artifacts"
+        },
+        "subjects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/owner"
+          },
+          "maxItems": 1000
+        },
+        "wikis": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/slug"
+          },
+          "maxItems": 1000
+        },
+        "evidence": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {},
+              "required": [],
+              "additionalProperties": false
+            },
+            {
+              "$ref": "#/$defs/evidence"
+            }
+          ]
+        }
+      },
+      "required": [
+        "schema",
+        "mode",
+        "issued_at",
+        "expires_at",
+        "contract_revision",
+        "fixtures_sha256",
+        "artifacts",
+        "subjects",
+        "wikis",
+        "evidence"
+      ],
+      "additionalProperties": false
+    },
+    "acceptance": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "const": "fleet-runtime.acceptance/1"
+        },
+        "contract_revision": {
+          "const": 5
+        },
+        "fixtures_sha256": {
+          "$ref": "#/$defs/sha"
+        },
+        "artifacts": {
+          "$ref": "#/$defs/artifacts"
+        },
+        "subjects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/owner"
+          },
+          "maxItems": 1000
+        },
+        "wikis": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/slug"
+          },
+          "maxItems": 1000
+        },
+        "installed_at": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "observed_at": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "checks": {
+          "type": "object",
+          "properties": {
+            "isolation": {
+              "type": "object",
+              "properties": {
+                "passed": {
+                  "const": true
+                },
+                "evidence_sha256": {
+                  "$ref": "#/$defs/sha"
+                }
+              },
+              "required": [
+                "passed",
+                "evidence_sha256"
+              ],
+              "additionalProperties": false
+            },
+            "inference": {
+              "type": "object",
+              "properties": {
+                "passed": {
+                  "const": true
+                },
+                "evidence_sha256": {
+                  "$ref": "#/$defs/sha"
+                }
+              },
+              "required": [
+                "passed",
+                "evidence_sha256"
+              ],
+              "additionalProperties": false
+            },
+            "attribution": {
+              "type": "object",
+              "properties": {
+                "passed": {
+                  "const": true
+                },
+                "evidence_sha256": {
+                  "$ref": "#/$defs/sha"
+                }
+              },
+              "required": [
+                "passed",
+                "evidence_sha256"
+              ],
+              "additionalProperties": false
+            },
+            "expiry": {
+              "type": "object",
+              "properties": {
+                "passed": {
+                  "const": true
+                },
+                "evidence_sha256": {
+                  "$ref": "#/$defs/sha"
+                }
+              },
+              "required": [
+                "passed",
+                "evidence_sha256"
+              ],
+              "additionalProperties": false
+            },
+            "revocation": {
+              "type": "object",
+              "properties": {
+                "passed": {
+                  "const": true
+                },
+                "evidence_sha256": {
+                  "$ref": "#/$defs/sha"
+                }
+              },
+              "required": [
+                "passed",
+                "evidence_sha256"
+              ],
+              "additionalProperties": false
+            },
+            "restart": {
+              "type": "object",
+              "properties": {
+                "passed": {
+                  "const": true
+                },
+                "evidence_sha256": {
+                  "$ref": "#/$defs/sha"
+                }
+              },
+              "required": [
+                "passed",
+                "evidence_sha256"
+              ],
+              "additionalProperties": false
+            },
+            "recovery": {
+              "type": "object",
+              "properties": {
+                "passed": {
+                  "const": true
+                },
+                "evidence_sha256": {
+                  "$ref": "#/$defs/sha"
+                }
+              },
+              "required": [
+                "passed",
+                "evidence_sha256"
+              ],
+              "additionalProperties": false
+            },
+            "storage": {
+              "type": "object",
+              "properties": {
+                "passed": {
+                  "const": true
+                },
+                "evidence_sha256": {
+                  "$ref": "#/$defs/sha"
+                }
+              },
+              "required": [
+                "passed",
+                "evidence_sha256"
+              ],
+              "additionalProperties": false
+            },
+            "image": {
+              "type": "object",
+              "properties": {
+                "passed": {
+                  "const": true
+                },
+                "evidence_sha256": {
+                  "$ref": "#/$defs/sha"
+                }
+              },
+              "required": [
+                "passed",
+                "evidence_sha256"
+              ],
+              "additionalProperties": false
+            },
+            "legacy_migration": {
+              "type": "object",
+              "properties": {
+                "passed": {
+                  "const": true
+                },
+                "evidence_sha256": {
+                  "$ref": "#/$defs/sha"
+                }
+              },
+              "required": [
+                "passed",
+                "evidence_sha256"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "isolation",
+            "inference",
+            "attribution",
+            "expiry",
+            "revocation",
+            "restart",
+            "recovery",
+            "storage",
+            "image",
+            "legacy_migration"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "schema",
+        "contract_revision",
+        "fixtures_sha256",
+        "artifacts",
+        "subjects",
+        "wikis",
+        "installed_at",
+        "observed_at",
+        "checks"
+      ],
+      "additionalProperties": false
+    },
+    "storage_slot": {
+      "type": "object",
+      "properties": {
+        "runtime": {
+          "$ref": "#/$defs/runtime"
+        },
+        "owner": {
+          "$ref": "#/$defs/owner"
+        },
+        "home": {
+          "type": "object",
+          "properties": {
+            "filesystem_uuid": {
+              "type": "string",
+              "maxLength": 36
+            },
+            "uid": {
+              "type": "integer",
+              "minimum": 1000001
+            },
+            "hard_quota_bytes": {
+              "type": "integer",
+              "minimum": 134217728
+            }
+          },
+          "required": [
+            "filesystem_uuid",
+            "uid",
+            "hard_quota_bytes"
+          ],
+          "additionalProperties": false
+        },
+        "projection": {
+          "type": "object",
+          "properties": {
+            "filesystem_uuid": {
+              "type": "string",
+              "maxLength": 36
+            },
+            "project_id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "hard_quota_bytes": {
+              "type": "integer",
+              "minimum": 134217728
+            }
+          },
+          "required": [
+            "filesystem_uuid",
+            "project_id",
+            "hard_quota_bytes"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "runtime",
+        "owner",
+        "home",
+        "projection"
+      ],
+      "additionalProperties": false
+    },
+    "storage_ready": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "const": "fleet-runtime.storage-ready/1"
+        },
+        "storage_config_sha256": {
+          "$ref": "#/$defs/sha"
+        },
+        "observed_at": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "state": {
+          "enum": [
+            "ready",
+            "unavailable"
+          ]
+        },
+        "reason": {
+          "enum": [
+            "none",
+            "mount_missing",
+            "quota_unenforced",
+            "config_mismatch",
+            "observation_failed"
+          ]
+        },
+        "slots": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/storage_slot"
+          },
+          "maxItems": 1000
+        },
+        "stores": {
+          "type": "object",
+          "properties": {
+            "broker": {
+              "type": "object",
+              "properties": {
+                "filesystem_uuid": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "project_id": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "hard_quota_bytes": {
+                  "const": 8589934592
+                }
+              },
+              "required": [
+                "filesystem_uuid",
+                "project_id",
+                "hard_quota_bytes"
+              ],
+              "additionalProperties": false
+            },
+            "proxy": {
+              "type": "object",
+              "properties": {
+                "filesystem_uuid": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "project_id": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "hard_quota_bytes": {
+                  "const": 134217728
+                }
+              },
+              "required": [
+                "filesystem_uuid",
+                "project_id",
+                "hard_quota_bytes"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "broker",
+            "proxy"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "schema",
+        "storage_config_sha256",
+        "observed_at",
+        "state",
+        "reason",
+        "slots",
+        "stores"
+      ],
+      "additionalProperties": false
+    },
+    "ready": {
+      "type": "object",
+      "properties": {
+        "ready": {
+          "const": true
+        }
+      },
+      "required": [
+        "ready"
+      ],
+      "additionalProperties": false
+    },
+    "activation_manifest": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "const": "fleet-runtime.activation-manifest/1"
+        },
+        "state": {
+          "enum": [
+            "active",
+            "stopped"
+          ]
+        },
+        "activated_at": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "initial_admission": {
+          "$ref": "#/$defs/admission"
+        },
+        "activation_receipt_sha256": {
+          "$ref": "#/$defs/sha"
+        }
+      },
+      "required": [
+        "schema",
+        "state",
+        "activated_at",
+        "initial_admission",
+        "activation_receipt_sha256"
+      ],
+      "additionalProperties": false
+    },
+    "origin": {
+      "type": "object",
+      "properties": {
+        "runtime": {
+          "$ref": "#/$defs/runtime"
+        },
+        "session": {
+          "$ref": "#/$defs/session"
+        },
+        "epoch": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "generation": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "runtime",
+        "session",
+        "epoch",
+        "generation"
+      ],
+      "additionalProperties": false
+    },
+    "acceptance_context": {
+      "type": "object",
+      "properties": {
+        "origin": {
+          "$ref": "#/$defs/origin"
+        },
+        "accepted_at": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "deadline_at": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "origin",
+        "accepted_at",
+        "deadline_at"
+      ],
+      "additionalProperties": false
+    },
+    "execution_event": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.execution-event/1"
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            },
+            "created_at": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "type": {
+              "const": "state"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "enum": [
+                    "accepted",
+                    "running",
+                    "completed",
+                    "failed",
+                    "cancelled",
+                    "interrupted",
+                    "uncertain"
+                  ]
+                },
+                "reason": {
+                  "enum": [
+                    "none",
+                    "cli_failed",
+                    "deadline",
+                    "output_limit",
+                    "store_full",
+                    "cancelled",
+                    "restarted",
+                    "dispatch_unknown",
+                    "authority_lost"
+                  ]
+                }
+              },
+              "required": [
+                "state",
+                "reason"
+              ],
+              "additionalProperties": false
+            },
+            "acceptance": {
+              "$ref": "#/$defs/acceptance_context"
+            },
+            "local_sequence": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "schema",
+            "conversation",
+            "turn",
+            "local_sequence",
+            "created_at",
+            "type",
+            "payload",
+            "acceptance"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "fleet-runtime.execution-event/1"
+            },
+            "conversation": {
+              "$ref": "#/$defs/id"
+            },
+            "turn": {
+              "$ref": "#/$defs/id"
+            },
+            "created_at": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "type": {
+              "const": "text"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string",
+                  "maxLength": 8192
+                }
+              },
+              "required": [
+                "text"
+              ],
+              "additionalProperties": false
+            },
+            "acceptance": {
+              "$ref": "#/$defs/acceptance_context"
+            },
+            "local_sequence": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "schema",
+            "conversation",
+            "turn",
+            "local_sequence",
+            "created_at",
+            "type",
+            "payload",
+            "acceptance"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "execution_batch": {
+      "type": "object",
+      "properties": {
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/execution_event"
+          },
+          "maxItems": 1024
+        },
+        "next_local": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "has_more": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "events",
+        "next_local",
+        "has_more"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

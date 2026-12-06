@@ -10,7 +10,7 @@ from dataclasses import replace
 import pytest
 from conftest import LocalForgejo
 
-from wiki_hub.drive import BUILD_XATTR, PERSON_GID_BASE, DriveError, DriveUnavailable, read_acl_groups
+from wiki_hub.drive import BUILD_XATTR, PERSON_GID_BASE, DriveError, DriveUnavailable, EditBuffer, read_acl_groups
 from wiki_hub.service import Denied, Service
 
 pytestmark = pytest.mark.skipif(not hasattr(os, "setxattr"), reason="Linux ACL support is required")
@@ -46,12 +46,15 @@ class FakeAgent:
         for account in set(self.passdb) - set(wanted):
             del self.passdb[account]
             self.connected.discard(account)
-        lines = [f"generation\t{generation}"] + [
+        lines = [f"generation\t{generation}", "agent\tdrive-agent/3\t" + "a" * 64] + [
             f"device\t{account}\t1\t{int(wanted.get(account) == 'active')}\t{int(account in self.connected)}"
             for account in sorted(self.passdb)]
         temporary = self.control / ".observed"
         temporary.write_text("\n".join(lines) + "\n")
         temporary.replace(self.control / "observed.tsv")
+        locks = self.control / ".open-files"
+        locks.write_text('{"contract": "drive-agent/3", "files": []}')
+        locks.replace(self.control / "open-files.json")
 
     async def run(self):
         while self.running:
@@ -122,7 +125,7 @@ async def test_people_see_only_readable_wikis_as_read_only_links(drive_service, 
     assert agent.passdb["wd1"] == credential["password"]
     assert not list((drive_settings.drive_control_dir / "secrets").iterdir())
     root = view(drive_settings, drive_service, "reader")
-    assert sorted(p.name for p in root.iterdir()) == ["starter"]
+    assert sorted(p.name for p in root.iterdir()) == ["AGENTS.md", "Wiki status.html", "starter"]
     assert read_acl_groups(root) == {person(drive_service, "reader")}
     assert stat.S_IMODE(os.stat(root).st_mode) & 0o007 == 0
     index = root / "starter" / "wiki" / "index.md"
@@ -130,7 +133,7 @@ async def test_people_see_only_readable_wikis_as_read_only_links(drive_service, 
     assert index.read_text().startswith("# Starter handbook")
     assert stat.S_IMODE(index.stat().st_mode) == 0o444 and index.stat().st_ino == shared.stat().st_ino
     assert "Starter handbook" in (root / "starter" / "desktop.ini").read_bytes().decode("utf-16-le")
-    assert not (root / "starter" / "AGENTS.md").exists()
+    assert stat.S_IMODE((root / "starter" / "AGENTS.md").stat().st_mode) == 0o444
     status = await drive_service.drive_status("reader")
     assert [(w["slug"], w["pages"]) for w in status["wikis"]] == [("starter", "read")]
     # Shared trees are never served directly.
@@ -218,7 +221,7 @@ async def test_new_revision_projects_originals_and_relinks_views(drive_service, 
     await asyncio.gather(*drive_service.tasks)
     await drive_service.refresh_drive("starter")
     live = view(drive_settings, drive_service, "reader") / "starter"
-    raw = live / "raw" / f"{job['id']}-schedule.txt"
+    raw = live / (await drive_service.job("reader", job["id"]))["filed_path"]
     assert raw.read_bytes() == original and stat.S_IMODE(raw.stat().st_mode) == 0o444
     assert (live / "wiki" / "workshop.md").exists()
     assert os.stat(shared / "wiki" / "index.md").st_ino == index_inode
@@ -270,13 +273,14 @@ async def test_only_writers_get_a_private_writable_copy_of_pages(drive_service, 
     assert page.stat().st_ino != shared.stat().st_ino
     assert read_acl_groups(page) == {number} and read_acl_groups(live / "wiki") == {number}
     assert os.getxattr(live / "wiki", "system.posix_acl_default")
-    # Originals, references and the wiki folder itself stay read-only.
+    # The wiki folder is read-only and originals are in a sticky drop folder.
     assert read_acl_groups(live) == set() and stat.S_IMODE(os.stat(live).st_mode) == 0o755
-    assert stat.S_IMODE(os.stat(live / "raw").st_mode) == 0o755
+    assert stat.S_IMODE(os.stat(live / "raw").st_mode) == 0o3770
     assert (await drive_service.drive_status("reader"))["wikis"][0]["pages"] == "write"
-    # Archiving makes pages read-only again for everyone.
+    # Archiving withdraws all content views, including existing readers.
     await drive_service.archive("owner", "starter", True)
-    assert stat.S_IMODE((live / "wiki" / "index.md").stat().st_mode) == 0o444
+    assert not live.exists()
+    assert (await drive_service.drive_status("reader"))["wikis"] == []
 
 
 async def test_saved_page_is_published_as_the_writer_after_a_quiet_period(drive_service, agent, drive_settings):
@@ -299,7 +303,7 @@ async def test_saved_page_is_published_as_the_writer_after_a_quiet_period(drive_
     assert await drive_service.drive_edit_cycle(force=True) == []
 
 
-async def test_other_files_and_raw_cannot_be_used_to_ingest(drive_service, agent, drive_settings):
+async def test_non_page_files_in_wiki_do_not_ingest(drive_service, agent, drive_settings):
     await writer(drive_service, agent)
     live = view(drive_settings, drive_service, "reader") / "starter"
     (live / "wiki" / "report.pdf").write_bytes(b"%PDF-1.4 synthetic")
@@ -311,9 +315,6 @@ async def test_other_files_and_raw_cannot_be_used_to_ingest(drive_service, agent
     assert not drive_service.state.jobs("starter")
     assert "report.pdf" not in str(drive_service.git.list_files(drive_service.git.sync(
         drive_service.state.wiki("starter"))))
-    # Read-only folders: the files, not just Samba, refuse writes by others.
-    assert not os.access(live / "raw", os.W_OK) or os.getuid() == os.stat(live / "raw").st_uid
-    assert read_acl_groups(live / "raw") == set() and stat.S_IMODE(os.stat(live / "raw").st_mode) == 0o755
 
 
 async def test_non_overlapping_edits_merge_with_newer_accepted_changes(drive_service, agent, drive_settings):
@@ -807,6 +808,90 @@ async def test_a_save_after_the_first_look_restarts_the_quiet_period(drive_setti
     assert "HALF WRIT" not in await accepted(service, "starter", "wiki/index.md")
 
 
+async def test_partial_write_with_restored_mtime_restarts_quiet_period(drive_service, agent, drive_settings):
+    await writer(drive_service, agent)
+    page = view(drive_settings, drive_service, "reader") / "starter" / "wiki" / "preallocated.md"
+    page.write_bytes(b" " * 128)
+    assert await drive_service.drive_edit_cycle(force=True)
+    assert await drive_service.drive_edit_cycle() == []
+    before = page.stat()
+    with page.open("r+b") as stream:
+        stream.write(b"Partial")
+    os.utime(page, ns=(before.st_atime_ns, before.st_mtime_ns))
+    after = page.stat()
+    assert (after.st_size, after.st_mtime_ns, after.st_ino) == (before.st_size, before.st_mtime_ns, before.st_ino)
+    assert await drive_service.drive_edit_cycle() == []
+    assert "Partial" not in await accepted(drive_service, "starter", "wiki/preallocated.md")
+    assert await drive_service.drive_edit_cycle(force=True)
+    assert "Partial" in await accepted(drive_service, "starter", "wiki/preallocated.md")
+
+
+async def test_drive_stat_cache_remains_readable_by_530(drive_service, agent, drive_settings):
+    await writer(drive_service, agent)
+    drive = drive_service.drive
+    number = person(drive_service, "reader")
+    live = view(drive_settings, drive_service, "reader") / "starter" / "wiki"
+    state = drive.view_state(number, "starter")
+    scan = drive.scan(number, "starter", state, live)
+    path = "wiki/index.md"
+    info = (live / "index.md").stat()
+    entry = state["stat"][path]
+    assert entry[:3] == [info.st_size, info.st_mtime_ns, info.st_ino]
+    assert (entry[3], entry[4]) == (scan["files"][path], None)
+    assert entry[5:] == [info.st_ctime_ns, False]
+    state["stat"][path] = entry[:5]
+    assert drive.scan(number, "starter", state, live)["files"][path] == entry[3]
+    assert state["stat"][path] == entry
+
+
+async def test_drive_ignores_junk_and_accepted_gitignore_rules(drive_service, agent, drive_settings):
+    await writer(drive_service, agent)
+    for name in ("wiki/generated.md", "wiki/manual.md", "wiki/Thumbs.db", "wiki/8A3F2B10", "wiki/20241105/page.md"):
+        commit(drive_service, "starter", name, "Synthetic workspace file\n")
+    commit(drive_service, "starter", ".gitignore", "/wiki/generated.md\n")
+    commit(drive_service, "starter", "wiki/.gitignore", "*.scratch.md\n!kept.scratch.md\n")
+    await drive_service.refresh_drive("starter")
+    live = view(drive_settings, drive_service, "reader") / "starter" / "wiki"
+    assert (live / "manual.md").is_file()
+    assert not (live / "generated.md").exists()
+    assert all((live / name).is_file() for name in ("Thumbs.db", "8A3F2B10", "20241105/page.md"))
+    for name in ("generated.md", "new.scratch.md", "kept.scratch.md", "~$draft.md", "archive.part", "20241105/page.md"):
+        (live / name).write_text("Synthetic drive edit\n")
+    result, = await drive_service.drive_edit_cycle(force=True)
+    assert result["published"] == ["wiki/20241105/page.md", "wiki/kept.scratch.md"]
+    assert "Synthetic workspace file" in await accepted(drive_service, "starter", "wiki/generated.md")
+
+
+async def test_unchanged_drive_scans_do_not_spawn_git(drive_service, agent, drive_settings, monkeypatch):
+    await writer(drive_service, agent)
+    commit(drive_service, "starter", ".gitignore", "*.scratch.md\n")
+    await drive_service.refresh_drive("starter")
+    live = view(drive_settings, drive_service, "reader") / "starter" / "wiki"
+    (live / "local.scratch.md").write_text("Not published\n")
+    number = person(drive_service, "reader")
+    drive, git = drive_service.drive, drive_service.git
+    state = drive.view_state(number, "starter")
+    assert drive.scan(number, "starter", state)["ignored"] == ["wiki/local.scratch.md"]
+    run, calls = git.run, []
+
+    def observed(repo, *args, **kwargs):
+        calls.append(args[0])
+        return run(repo, *args, **kwargs)
+
+    monkeypatch.setattr(git, "run", observed)
+    for _ in range(3):
+        assert drive.scan(number, "starter", state)["ignored"] == ["wiki/local.scratch.md"]
+    assert not calls
+    (live / "other.scratch.md").write_text("Also excluded\n")
+    assert drive.scan(number, "starter", state)["ignored"] == ["wiki/local.scratch.md", "wiki/other.scratch.md"]
+    assert calls == ["init", "check-ignore"]
+
+    commit(drive_service, "starter", ".gitignore", "*.other.md\n")
+    await drive_service.refresh_drive("starter")
+    state = drive.view_state(number, "starter")
+    assert sorted(drive.scan(number, "starter", state)["edits"]) == ["wiki/local.scratch.md", "wiki/other.scratch.md"]
+
+
 async def test_busy_files_do_not_delay_a_quiet_page_or_deletion(drive_service, agent, drive_settings, monkeypatch):
     await writer(drive_service, agent)
     folder = view(drive_settings, drive_service, "reader") / "starter" / "wiki"
@@ -1044,7 +1129,9 @@ def test_a_page_saved_between_the_check_and_the_swap_is_put_back(drive_settings,
         real(source, target)
 
     monkeypatch.setattr(drive_module, "exchange", save_first)
-    drive = drive_module.Drive.__new__(drive_module.Drive)
+    drive = drive_module.Drive(drive_settings, None)
+    drive.prepare()
+    drive.unpublished = tmp_path / "unpublished"
     states = iter([checked])
     monkeypatch.setattr(drive, "page_oid", lambda *_args: next(states, None) or drive_module.current_oid(
         folder, "notes.md"), raising=False)
@@ -1055,4 +1142,766 @@ def test_a_page_saved_between_the_check_and_the_swap_is_put_back(drive_settings,
     assert page.read_bytes() == b"saved meanwhile\n" and len(calls) == 2
     assert drive.write_page(1, "view", "notes.md", b"published\n", expected=drive_module.blob_oid(
         b"saved meanwhile\n")) is True
-    assert page.read_bytes() == b"published\n" and not [p for p in folder.iterdir() if p.name != "notes.md"]
+    assert page.read_bytes() == b"published\n"
+    [conflict] = [p for p in folder.iterdir() if p.name != "notes.md"]
+    assert " (your edit, conflict " in conflict.name and conflict.read_bytes() == b"published\n"
+    assert not list(folder.glob(".drive-*"))
+
+
+def test_a_new_page_saved_while_an_absent_page_is_staged_is_kept(drive_service, monkeypatch):
+    drive = drive_service.drive
+    drive._ensure_person(1)
+    folder = drive.person_root(1) / "view" / "wiki"
+    folder.mkdir(parents=True)
+    page = folder / "notes.md"
+    writable = drive._set_writable
+
+    def save_while_staging(*args):
+        writable(*args)
+        page.write_bytes(b"saved meanwhile\n")
+
+    monkeypatch.setattr(drive, "_set_writable", save_while_staging)
+    assert drive.write_page(1, "view", "wiki/notes.md", b"accepted\n", expected=None) is False
+    assert page.read_bytes() == b"saved meanwhile\n"
+    assert sorted(p.name for p in folder.iterdir()) == ["notes.md"]
+    monkeypatch.undo()
+    page.unlink()
+    assert drive.write_page(1, "view", "wiki/notes.md", b"accepted\n", expected=None) is True
+    assert page.read_bytes() == b"accepted\n"
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_accepted_page_refresh_keeps_a_save_during_staging(drive_service, monkeypatch, existing):
+    from wiki_hub.drive import blob_oid
+
+    drive = drive_service.drive
+    drive._ensure_person(1)
+    folder = drive.person_root(1) / "view" / "wiki"
+    folder.mkdir(parents=True)
+    page = folder / "notes.md"
+    base = {}
+    if existing:
+        page.write_bytes(b"original\n")
+        base["wiki/notes.md"] = blob_oid(b"original\n")
+    shared = drive.shared / "view" / "wiki"
+    shared.mkdir(parents=True)
+    (shared / "notes.md").write_bytes(b"accepted\n")
+    state = {"base": dict(base)}
+    writable = drive._set_writable
+
+    def save_while_staging(*args):
+        writable(*args)
+        page.write_bytes(b"saved meanwhile\n")
+
+    monkeypatch.setattr(drive, "_set_writable", save_while_staging)
+    drive._sync_writable(1, "view", state, {"wiki/notes.md": blob_oid(b"accepted\n")})
+    assert page.read_bytes() == b"saved meanwhile\n"
+    assert state["base"] == base
+    if existing:
+        [conflict] = [p for p in folder.iterdir() if p.name != "notes.md"]
+        assert " (your edit, conflict " in conflict.name and conflict.read_bytes() == b"accepted\n"
+    else:
+        assert sorted(p.name for p in folder.iterdir()) == ["notes.md"]
+
+
+def test_conflict_copy_retries_a_name_taken_while_staging(drive_service, monkeypatch):
+    drive = drive_service.drive
+    drive._ensure_person(1)
+    folder = drive.person_root(1) / "view" / "wiki"
+    folder.mkdir(parents=True)
+    first = folder / "notes (your edit, conflict 2026-10-31 120000).md"
+    writable = drive._set_writable
+
+    def save_while_staging(*args):
+        writable(*args)
+        first.write_bytes(b"saved meanwhile\n")
+
+    monkeypatch.setattr(drive, "_set_writable", save_while_staging)
+    kept = drive.conflict_copy(1, "view", "wiki/notes.md", b"conflicted\n", "2026-10-31 120000")
+    assert first.read_bytes() == b"saved meanwhile\n"
+    assert kept.endswith(" 1).md")
+    assert drive.read_page(1, "view", kept) == b"conflicted\n"
+    assert not [p for p in folder.iterdir() if p.name.startswith(".drive-")]
+
+
+@pytest.mark.parametrize("refresh", [False, True])
+@pytest.mark.parametrize("rollback_fails", [False, True])
+@pytest.mark.parametrize("retirement", ["withdraw", "settle", "read"])
+def test_two_saves_during_exchange_are_kept(drive_service, monkeypatch, request, refresh, rollback_fails,
+                                           retirement):
+    from wiki_hub import drive as module
+
+    drive = drive_service.drive
+    drive._ensure_person(1)
+    folder = drive.person_root(1) / "view" / "wiki"
+    folder.mkdir(parents=True)
+    page = folder / "notes.md"
+    page.write_bytes(b"original\n")
+    expected = module.blob_oid(b"original\n")
+    shared = drive.shared / "view" / "wiki"
+    shared.mkdir(parents=True)
+    (shared / "notes.md").write_bytes(b"accepted\n")
+    state = {"base": {"wiki/notes.md": expected}}
+    writable, oid, exchange = drive._set_writable, module.current_oid, module.exchange
+
+    def first_save(*args):
+        writable(*args)
+        page.write_bytes(b"first save\n")
+
+    held = []
+
+    def second_save(root, relative):
+        result = oid(root, relative)
+        if str(relative).rsplit("/", 1)[-1].startswith(".drive-"):
+            stream = page.open("r+b")
+            request.addfinalizer(stream.close)
+            held.append(stream)
+            stream.write(b"second save\n")
+            stream.truncate()
+            stream.flush()
+        return result
+
+    calls = []
+
+    def fail_rollback(source, target):
+        calls.append(source)
+        if rollback_fails and len(calls) == 2:
+            raise module.DriveError("Synthetic rollback failure")
+        exchange(source, target)
+
+    monkeypatch.setattr(drive, "_set_writable", first_save)
+    monkeypatch.setattr(module, "current_oid", second_save)
+    monkeypatch.setattr(module, "exchange", fail_rollback)
+
+    def install():
+        if refresh:
+            drive._sync_writable(1, "view", state, {"wiki/notes.md": module.blob_oid(b"accepted\n")})
+        else:
+            assert drive.write_page(1, "view", "wiki/notes.md", b"accepted\n", expected=expected) is False
+
+    if rollback_fails:
+        with pytest.raises(module.DriveError, match="rollback failure"):
+            install()
+    else:
+        install()
+    contents = [p.read_bytes() for p in folder.iterdir()]
+    assert b"first save\n" in contents and b"second save\n" in contents
+    assert state["base"] == {"wiki/notes.md": expected}
+    [conflict] = [p for p in folder.iterdir() if p != page]
+    assert " (your edit, conflict " in conflict.name
+    [retained] = list(drive.unpublished.rglob(conflict.name))
+    assert retained.read_bytes() == conflict.read_bytes()
+    assert not list(folder.glob(".drive-*"))
+    # The retained visible version keeps the displaced inode, so later writes
+    # through an already-open editor handle are not silently unlinked.
+    assert retained.stat().st_mode & 0o777 == 0o600
+    [stream] = held
+    stream.seek(0)
+    stream.write(b"third save through held handle\n")
+    stream.truncate()
+    stream.flush()
+    assert b"third save through held handle\n" in [p.read_bytes() for p in folder.iterdir()]
+    stream.close()
+    _retire_synthetic_view(drive, monkeypatch, state, retirement)
+    assert b"third save through held handle\n" in [p.read_bytes() for p in drive.unpublished.rglob("*.md")]
+
+
+@pytest.mark.parametrize("retirement", ["withdraw", "settle", "read"])
+def test_failed_exchange_retention_keeps_unchecked_staging_file(drive_service, monkeypatch, retirement):
+    from wiki_hub import drive as module
+
+    drive = drive_service.drive
+    drive._ensure_person(1)
+    folder = drive.person_root(1) / "view" / "wiki"
+    folder.mkdir(parents=True)
+    page = folder / "notes.md"
+    page.write_bytes(b"original\n")
+    writable, oid = drive._set_writable, module.current_oid
+
+    def first_save(*args):
+        writable(*args)
+        page.write_bytes(b"first save\n")
+
+    def second_save(root, relative):
+        result = oid(root, relative)
+        if str(relative).startswith(".drive-"):
+            page.write_bytes(b"second save\n")
+        return result
+
+    def unavailable(*_args):
+        raise OSError("Synthetic retention unavailable")
+
+    monkeypatch.setattr(drive, "_set_writable", first_save)
+    monkeypatch.setattr(module, "current_oid", second_save)
+    monkeypatch.setattr(drive, "_keep_staged", unavailable)
+    with pytest.raises(OSError, match="retention unavailable"):
+        drive.write_page(1, "view", "wiki/notes.md", b"accepted\n", expected=module.blob_oid(b"original\n"))
+    assert page.read_bytes() == b"first save\n"
+    [staged] = list(folder.glob(".drive-*"))
+    assert staged.read_bytes() == b"second save\n"
+    state = {"base": {"wiki/notes.md": module.blob_oid(b"original\n")}}
+    _retire_synthetic_view(drive, monkeypatch, state, retirement)
+    assert b"second save\n" in [p.read_bytes() for p in drive.unpublished.rglob(".drive-*")]
+
+
+def _retire_synthetic_view(drive, monkeypatch, state, retirement):
+    state.update(mode="write", build="synthetic", revision="a" * 40)
+    drive.save_view_state(1, "view", state)
+    if retirement == "withdraw":
+        drive.withdraw(1, "view", park=False)
+    elif retirement == "settle":
+        drive.withdraw(1, "view")
+        drive.settle(1, "view")
+    else:
+        monkeypatch.setattr(drive, "manifest", lambda _slug: {
+            "build": "synthetic", "revision": "b" * 40, "files": {}})
+        assert drive.materialize(1, {"slug": "view"}, "read") is True
+
+
+@pytest.mark.parametrize("refresh", [False, True])
+@pytest.mark.parametrize("separate_filesystems", [False, True])
+def test_successful_exchange_keeps_saves_through_displaced_handle(drive_service, monkeypatch, request,
+                                                                 refresh, separate_filesystems):
+    import errno
+
+    from wiki_hub import drive as module
+
+    drive = drive_service.drive
+    drive._ensure_person(1)
+    folder = drive.person_root(1) / "view" / "wiki"
+    folder.mkdir(parents=True)
+    page = folder / "notes.md"
+    page.write_bytes(b"original\n")
+    stream = page.open("r+b")
+    request.addfinalizer(stream.close)
+    original_inode = page.stat().st_ino
+    expected = module.blob_oid(b"original\n")
+    shared = drive.shared / "view" / "wiki"
+    shared.mkdir(parents=True)
+    (shared / "notes.md").write_bytes(b"accepted\n")
+    state = {"base": {"wiki/notes.md": expected}}
+    oid, link = module.current_oid, os.link
+
+    def save_after_hash(root, relative):
+        result = oid(root, relative)
+        if str(relative).startswith(".drive-"):
+            stream.seek(0)
+            stream.write(b"held editor saved after hash\n")
+            stream.truncate()
+            stream.flush()
+        return result
+
+    def cross_device(source, target, **kwargs):
+        if separate_filesystems and str(target).endswith("/HELD"):
+            raise OSError(errno.EXDEV, "Synthetic separate filesystems")
+        return link(source, target, **kwargs)
+
+    monkeypatch.setattr(module, "current_oid", save_after_hash)
+    monkeypatch.setattr(os, "link", cross_device)
+    if refresh:
+        drive._sync_writable(1, "view", state, {"wiki/notes.md": module.blob_oid(b"accepted\n")})
+        assert state["base"]["wiki/notes.md"] == module.blob_oid(b"accepted\n")
+    else:
+        assert drive.write_page(1, "view", "wiki/notes.md", b"accepted\n", expected=expected) is True
+    assert page.read_bytes() == b"accepted\n"
+    candidates = [p for p in folder.iterdir() if p != page] + list(drive.unpublished.rglob("HELD"))
+    [held] = [p for p in candidates if p.stat().st_ino == original_inode]
+    assert held.read_bytes() == b"held editor saved after hash\n"
+    stream.seek(0)
+    stream.write(b"later held write\n")
+    stream.truncate()
+    stream.flush()
+    assert held.read_bytes() == b"later held write\n"
+    stream.close()
+    assert held.read_bytes() == b"later held write\n"
+    assert not list(folder.glob(".drive-*"))
+    if separate_filesystems:
+        assert " (your edit, conflict " in held.name
+        assert list(drive.unpublished.rglob(held.name))
+    else:
+        assert list(folder.iterdir()) == [page]
+        assert held.parent.stat().st_mode & 0o777 == 0o700
+        assert (held.parent / "PAGE.txt").read_text() == "view/wiki/notes.md\n"
+
+
+@pytest.mark.parametrize("retirement", ["withdraw", "settle", "read"])
+def test_recovery_failure_blocks_destroying_ignored_files(drive_service, monkeypatch, tmp_path, retirement):
+    from wiki_hub import drive as module
+
+    drive = drive_service.drive
+    drive._ensure_person(1)
+    folder = drive.person_root(1) / "view" / "wiki"
+    folder.mkdir(parents=True)
+    (folder / "notes.md").write_bytes(b"original\n")
+    (folder / ".drive-unchecked").write_bytes(b"unchecked saved inode\n")
+    conflict = "notes (your edit, conflict 2026-10-31 120000).md"
+    (folder / conflict).write_bytes(b"latest conflict save\n")
+    (folder / ".drafts").mkdir()
+    (folder / ".drafts/draft.md").write_bytes(b"hidden draft\n")
+    outside = tmp_path / "outside.txt"
+    outside.write_bytes(b"outside secret\n")
+    (folder / ".drafts/link.md").symlink_to(outside)
+    state = {"base": {"wiki/notes.md": module.blob_oid(b"original\n")}}
+    assert drive.scan(1, "view", state)["edits"] == {}
+    safe_open = module.open_beneath
+
+    def failed_copy(root, relative):
+        if str(relative).endswith(".drive-unchecked"):
+            raise OSError("Synthetic recovery read failure")
+        return safe_open(root, relative)
+
+    monkeypatch.setattr(module, "open_beneath", failed_copy)
+    with pytest.raises(module.DriveError, match="could not be retained"):
+        _retire_synthetic_view(drive, monkeypatch, state, retirement)
+    remaining = drive._park_path(1, "view") / "wiki" if retirement == "settle" else folder
+    assert (remaining / ".drive-unchecked").read_bytes() == b"unchecked saved inode\n"
+    assert (remaining / conflict).read_bytes() == b"latest conflict save\n"
+    monkeypatch.setattr(module, "open_beneath", safe_open)
+    if retirement == "settle":
+        drive.settle(1, "view")
+    else:
+        _retire_synthetic_view(drive, monkeypatch, state, retirement)
+    recovered = [p.read_bytes() for p in drive.unpublished.rglob("*") if p.is_file()]
+    assert b"unchecked saved inode\n" in recovered
+    assert b"latest conflict save\n" in recovered
+    assert b"hidden draft\n" in recovered
+    assert b"outside secret\n" not in recovered
+
+
+@pytest.mark.parametrize("retirement", ["withdraw", "settle", "read"])
+@pytest.mark.parametrize("origin", ["conflict", "unchecked", "crossfs"])
+@pytest.mark.parametrize("close_before_removal", [False, True])
+def test_save_after_recovery_copy_survives_removal(drive_service, monkeypatch, request, retirement, origin,
+                                                 close_before_removal):
+    import errno
+
+    from wiki_hub import drive as module
+
+    drive = drive_service.drive
+    drive._ensure_person(1)
+    folder = drive.person_root(1) / "view" / "wiki"
+    folder.mkdir(parents=True)
+    page = folder / "notes.md"
+    page.write_bytes(b"original\n")
+    expected = module.blob_oid(b"original\n")
+    writable, oid, link, keep = drive._set_writable, module.current_oid, os.link, drive._keep_staged
+    held = []
+    if origin == "crossfs":
+        held.append(page.open("r+b"))
+        request.addfinalizer(held[0].close)
+
+    def first(*args):
+        writable(*args)
+        if origin != "crossfs":
+            page.write_bytes(b"first save\n")
+
+    def second(root, relative):
+        result = oid(root, relative)
+        if str(relative).startswith(".drive-"):
+            if not held:
+                held.append(page.open("r+b"))
+                request.addfinalizer(held[0].close)
+            held[0].seek(0)
+            held[0].write(b"second save\n")
+            held[0].truncate()
+            held[0].flush()
+        return result
+
+    def cross_device(source, target, **kwargs):
+        if origin == "crossfs" and str(target).endswith("/HELD"):
+            raise OSError(errno.EXDEV, "Synthetic separate filesystems")
+        return link(source, target, **kwargs)
+
+    def unavailable(*_args):
+        raise OSError("Synthetic retention unavailable")
+
+    monkeypatch.setattr(drive, "_set_writable", first)
+    monkeypatch.setattr(module, "current_oid", second)
+    monkeypatch.setattr(os, "link", cross_device)
+    if origin == "unchecked":
+        monkeypatch.setattr(drive, "_keep_staged", unavailable)
+        with pytest.raises(OSError, match="retention unavailable"):
+            drive.write_page(1, "view", "wiki/notes.md", b"accepted\n", expected=expected)
+        monkeypatch.setattr(drive, "_keep_staged", keep)
+    else:
+        assert drive.write_page(1, "view", "wiki/notes.md", b"accepted\n", expected=expected) is (origin == "crossfs")
+    monkeypatch.setattr(module, "current_oid", oid)
+    monkeypatch.setattr(drive, "_set_writable", writable)
+    [editor] = held
+    inode = os.fstat(editor.fileno()).st_ino
+    directory = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    request.addfinalizer(lambda: os.close(directory))
+    copied, fired = module.shutil.copyfileobj, []
+    final = b"saved after recovery copy and closed before removal\n"
+
+    def save_after_copy(source, output, *args, **kwargs):
+        copied(source, output, *args, **kwargs)
+        if not fired and os.fstat(source.fileno()).st_ino == inode:
+            editor.seek(0)
+            editor.write(final)
+            editor.truncate()
+            editor.flush()
+            if close_before_removal:
+                editor.close()
+            fired.append(True)
+
+    monkeypatch.setattr(module.shutil, "copyfileobj", save_after_copy)
+    _retire_synthetic_view(drive, monkeypatch, {"base": {"wiki/notes.md": expected}}, retirement)
+    assert fired == [True]
+    retained_root = drive.root / "retained"
+    retained = [p for p in retained_root.rglob("FILE") if p.stat().st_ino == inode]
+    assert len(retained) == 1 and retained[0].read_bytes() == final
+    if not close_before_removal:
+        editor.seek(0)
+        editor.write(b"saved through held file after removal\n")
+        editor.truncate()
+        editor.flush()
+        editor.close()
+        assert retained[0].read_bytes() == b"saved through held file after removal\n"
+    assert retained_root.stat().st_mode & 0o777 == 0o700
+    with pytest.raises(FileNotFoundError):
+        os.stat("notes.md", dir_fd=directory)
+    with pytest.raises(FileNotFoundError):
+        os.open("new.md", os.O_CREAT | os.O_WRONLY, 0o600, dir_fd=directory)
+
+
+@pytest.mark.parametrize("resume", ["projection", "startup"])
+def test_retirement_retries_a_creation_through_a_held_directory(drive_service, monkeypatch, request, resume):
+    import errno
+
+    from wiki_hub import drive as module
+
+    drive = drive_service.drive
+    drive._ensure_person(1)
+    folder = drive.person_root(1) / "view" / "wiki"
+    folder.mkdir(parents=True)
+    (folder / "notes.md").write_bytes(b"original\n")
+    directory = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    request.addfinalizer(lambda: os.close(directory))
+    inode = os.fstat(directory).st_ino
+    remove, fired = os.rmdir, []
+
+    def save_before_rmdir(path, *args, **kwargs):
+        if not fired and str(path).endswith("/incoming") and os.stat(path).st_ino == inode:
+            descriptor = os.open("late.md", os.O_WRONLY | os.O_CREAT, 0o600, dir_fd=directory)
+            with os.fdopen(descriptor, "wb") as output:
+                output.write(b"created after directory enumeration\n")
+            fired.append(True)
+        return remove(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "rmdir", save_before_rmdir)
+    state = {"base": {"wiki/notes.md": module.blob_oid(b"original\n")}}
+    with pytest.raises(module.DriveError, match="recovery is incomplete"):
+        _retire_synthetic_view(drive, monkeypatch, state, "withdraw")
+    assert fired == [True] and not folder.exists()
+    assert list(drive.retained.rglob("incoming"))
+    # A normal repeated projection completes the pending inode moves before
+    # reporting success, even though the served view was already removed.
+    if resume == "startup":
+        drive.prepare()
+    drive.withdraw(1, "view", park=False)
+    assert not list(drive.retained.rglob("incoming"))
+    assert b"created after directory enumeration\n" in [p.read_bytes() for p in drive.retained.rglob("FILE")]
+    with pytest.raises(FileNotFoundError) as caught:
+        os.stat("late.md", dir_fd=directory)
+    assert caught.value.errno == errno.ENOENT
+
+
+@pytest.mark.parametrize("source_name", ["byte-name", "deep-tree"])
+@pytest.mark.parametrize("interrupt", [False, True])
+def test_retirement_handles_filesystem_names_and_depth(drive_service, monkeypatch, source_name, interrupt):
+    from wiki_hub import drive as module
+
+    drive = drive_service.drive
+    drive._ensure_person(1)
+    folder = drive.person_root(1) / "view" / "wiki"
+    folder.mkdir(parents=True)
+    if source_name == "byte-name":
+        relative = b"draft-\xff.md"
+    else:
+        relative = b"/".join([b"n"] * 100 + [b"draft.md"])
+        folder.joinpath(*(["n"] * 100)).mkdir(parents=True)
+    path = os.fsencode(folder) + b"/" + relative
+    assert len(path) < 512
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT, 0o600)
+    with os.fdopen(descriptor, "wb") as output:
+        output.write(b"saved work with original inode\n")
+    inode = os.stat(path).st_ino
+    rename, fired = os.rename, []
+
+    def interrupted_move(source, target, **kwargs):
+        result = rename(source, target, **kwargs)
+        if interrupt and not fired and kwargs.get("src_dir_fd") is not None:
+            fired.append(True)
+            raise OSError("Synthetic crash after entry move")
+        return result
+
+    monkeypatch.setattr(os, "rename", interrupted_move)
+    state = {"mode": "write", "base": {}, "revision": "a" * 40, "build": "synthetic"}
+    drive.save_view_state(1, "view", state)
+    if interrupt:
+        with pytest.raises(module.DriveError, match="recovery is incomplete"):
+            drive.withdraw(1, "view", park=False)
+    else:
+        drive.withdraw(1, "view", park=False)
+    # Both ordinary retry and actual fresh-start preparation must converge.
+    drive.withdraw(1, "view", park=False)
+    restarted = module.Drive(drive.settings, drive.git)
+    restarted.prepare()
+    assert not list(drive.retained.rglob("incoming"))
+    [retained] = [p for p in drive.retained.rglob("FILE") if p.stat().st_ino == inode]
+    assert retained.read_bytes() == b"saved work with original inode\n"
+    entries = retained.parent.parent
+    names = []
+    entry = retained.parent
+    while True:
+        metadata = json.loads((entry / "NAME.json").read_text())
+        names.append(os.fsencode(metadata["name"]))
+        if metadata["parent"] is None:
+            break
+        entry = entries / metadata["parent"]
+    reconstructed = b"/".join(reversed(names))
+    assert reconstructed == b"wiki/" + relative
+    assert max(len(os.fsencode(p)) for p in drive.retained.rglob("*")) < 512
+
+
+async def test_ownership_transfer_withdraws_old_owner_and_preserves_unpublished_pages(
+        drive_service, agent, drive_settings):
+    await drive_service.create("owner", "starter", "Starter")
+    await drive_service.add_drive_device("owner", "First laptop")
+    await drive_service.add_drive_device("person", "Second laptop")
+    await drive_service.refresh_drive("starter")
+    old = view(drive_settings, drive_service, "owner") / "starter"
+    (old / "wiki/index.md").write_text("Unpublished page from the previous owner\n")
+    handle = os.open(old / "wiki", os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        await drive_service.transfer_ownership("owner", "starter", "person", operation_id="transfer-drive-0001",
+                                               expected_owner="owner", expected_version=0)
+        assert not old.exists()
+        with pytest.raises(FileNotFoundError):
+            os.open("index.md", os.O_RDONLY, dir_fd=handle)
+    finally:
+        os.close(handle)
+    assert (view(drive_settings, drive_service, "person") / "starter/wiki/index.md").is_file()
+    number = person(drive_service, "owner")
+    drive_service.drive.settle(number, "starter")
+    retained = list(drive_service.drive.unpublished.rglob("index.md"))
+    assert any(path.read_text() == "Unpublished page from the previous owner\n" for path in retained)
+
+
+async def test_legacy_archived_views_are_withdrawn_without_fetching_content(drive_service, agent, drive_settings,
+                                                                          monkeypatch):
+    await writer(drive_service, agent)
+    live = view(drive_settings, drive_service, "reader") / "starter"
+    (live / "wiki/draft.md").write_text("Unpublished edits survive sealing\n")
+    # Reproduce a pre-upgrade archive whose read-only projection still exists.
+    drive_service.state.archive_transition("starter", "archiving")
+    drive_service.state.archive_projected("starter", True)
+
+    def unavailable(*args):
+        raise AssertionError("Sealing a legacy drive view must not fetch wiki content")
+
+    monkeypatch.setattr(drive_service.drive, "snapshot", unavailable)
+    await drive_service.refresh_drive("starter")
+    assert not live.exists()
+    retained = list((drive_settings.state_dir / "drive-unpublished").rglob("draft.md"))
+    assert len(retained) == 1 and retained[0].read_text() == "Unpublished edits survive sealing\n"
+    assert (await drive_service.drive_status("reader"))["wikis"] == []
+
+
+async def test_enrolling_additional_device_skips_full_wiki_reprojection(drive_service, agent, drive_settings,
+                                                                        monkeypatch):
+    await prepare(drive_service, agent)
+    materialized = []
+    status_writes = []
+    original_materialize = drive_service.drive.materialize
+    original_status = drive_service._write_drive_status
+
+    def spy_materialize(number, wiki, *args, **kwargs):
+        materialized.append((number, wiki["slug"]))
+        return original_materialize(number, wiki, *args, **kwargs)
+
+    async def spy_status(drive, number, subject):
+        status_writes.append((number, subject))
+        return await original_status(drive, number, subject)
+
+    monkeypatch.setattr(drive_service.drive, "materialize", spy_materialize)
+    monkeypatch.setattr(drive_service, "_write_drive_status", spy_status)
+    second = await drive_service.add_drive_device("reader", "Second laptop")
+    assert second["username"] == "wd2"
+    assert materialized == []
+    assert status_writes == []
+    assert (view(drive_settings, drive_service, "reader") / "starter" / "wiki" / "index.md").is_file()
+
+
+async def test_enrolling_first_device_projects_only_that_person_and_writes_status_once(
+        drive_service, agent, drive_settings, monkeypatch):
+    await drive_service.create("owner", "starter", "Starter handbook")
+    await drive_service.create("owner", "private", "Private")
+    await drive_service.share("owner", "starter", "reader", "read")
+    await drive_service.add_drive_device("owner", "Owner laptop")
+    for slug in ("starter", "private"):
+        await drive_service.refresh_drive(slug)
+
+    materialized = []
+    status_writes = []
+    original_materialize = drive_service.drive.materialize
+    original_status = drive_service._write_drive_status
+
+    def spy_materialize(number, wiki, *args, **kwargs):
+        materialized.append((number, wiki["slug"]))
+        return original_materialize(number, wiki, *args, **kwargs)
+
+    async def spy_status(drive, number, subject):
+        status_writes.append((number, subject))
+        return await original_status(drive, number, subject)
+
+    monkeypatch.setattr(drive_service.drive, "materialize", spy_materialize)
+    monkeypatch.setattr(drive_service, "_write_drive_status", spy_status)
+    credential = await drive_service.add_drive_device("reader", "Reader laptop")
+    reader_number = person(drive_service, "reader")
+    assert credential["username"] == "wd2"
+    assert materialized == [(reader_number, "starter")]
+    assert status_writes == [(reader_number, "reader")]
+    root = view(drive_settings, drive_service, "reader")
+    assert (root / "starter" / "wiki" / "index.md").is_file()
+    assert (root / "Wiki status.html").is_file()
+    assert not (root / "private").exists()
+
+
+async def test_reenrolling_after_revoking_last_device_reprojects_person_views(drive_service, agent, drive_settings):
+    first = await prepare(drive_service, agent)
+    root = view(drive_settings, drive_service, "reader")
+    assert (await drive_service.revoke_drive_device("reader", first["device"]["id"]))["pending"] is False
+    assert not (root / "starter").exists()
+    await drive_service._prune_drive_people()
+    assert not root.exists()
+    second = await drive_service.add_drive_device("reader", "Replacement laptop")
+    assert second["username"] == "wd2"
+    assert (root / "starter" / "wiki" / "index.md").is_file()
+    assert (root / "Wiki status.html").is_file()
+
+
+async def test_keep_staged_preserves_extension_and_label_for_output_files(drive_service, agent, drive_settings):
+    await writer(drive_service, agent)
+    number = person(drive_service, "reader")
+    live = view(drive_settings, drive_service, "reader") / "starter"
+
+    output_dest = live / "output" / "report.pdf"
+    staged_pdf = output_dest.parent / ".drive-displaced-pdf"
+    staged_pdf.write_bytes(b"%PDF-1.4\n")
+    drive_service.drive._keep_staged(number, output_dest, str(staged_pdf), checked=False)
+    output_copies = [p for p in output_dest.parent.iterdir() if p.name.startswith("report (")]
+    assert len(output_copies) == 1
+    assert "(your file, conflict " in output_copies[0].name
+    assert output_copies[0].name.endswith(").pdf")
+    assert output_copies[0].read_bytes() == b"%PDF-1.4\n"
+    unpublished_pdfs = list((drive_settings.state_dir / "drive-unpublished").rglob("report (your file, conflict *.pdf"))
+    assert len(unpublished_pdfs) == 1
+
+    wiki_dest = live / "wiki" / "note.md"
+    staged_md = wiki_dest.parent / ".drive-displaced-md"
+    staged_md.write_bytes(b"# Displaced\n")
+    drive_service.drive._keep_staged(number, wiki_dest, str(staged_md), checked=False)
+    wiki_copies = [p for p in wiki_dest.parent.iterdir() if p.name.startswith("note (")]
+    assert len(wiki_copies) == 1
+    assert "(your edit, conflict " in wiki_copies[0].name
+    assert wiki_copies[0].name.endswith(").md")
+
+
+async def test_finish_retirements_skips_epoch_archives(drive_service, agent, drive_settings):
+    await prepare(drive_service, agent)
+    hosted_drive = drive_service.drive.hosted
+    hosted_drive.hosted_write_gate = lambda _number: None
+    retained_slug = hosted_drive.storage_area(1, "retained") / "starter"
+
+    epoch_dir = retained_slug / "epoch-1-to-2"
+    epoch_dir.mkdir(parents=True, mode=0o700)
+    (epoch_dir / "EPOCH.json").write_text('{"complete": true}\n')
+
+    normal_dir = retained_slug / ("a" * 32)
+    (normal_dir / "incoming").mkdir(parents=True, mode=0o700)
+    (normal_dir / "incoming" / "note.md").write_text("retained\n")
+
+    hosted_drive._finish_retirements(1, "starter")
+
+    assert not (epoch_dir / "entries").exists()
+    assert (normal_dir / "entries").is_dir()
+    assert not (normal_dir / "incoming").exists()
+
+
+async def test_eight_hex_char_parent_folder_is_not_ignored_when_scanning_edits(drive_service, agent, monkeypatch):
+    await prepare(drive_service, agent)
+    await drive_service.share("owner", "starter", "reader", "write")
+    directory = view(drive_service.settings, drive_service, "reader") / "starter"
+    buffer = EditBuffer(drive_service.drive, person(drive_service, "reader"), "reader")
+    monkeypatch.setattr(buffer.drive, "settings", replace(drive_service.settings, drive_edit_quiet_seconds=0))
+    dated = directory / "wiki/20260405/note.md"
+    dated.parent.mkdir(parents=True, exist_ok=True)
+    dated.write_text("# Dated note\n")
+    published = await drive_service.publish_edits(buffer, "starter")
+    assert published is not None
+    assert "wiki/20260405/note.md" in published["published"]
+    await asyncio.gather(*drive_service.tasks)
+
+
+async def test_archive_epoch_does_not_steal_sibling_wiki_stages(drive_service, agent):
+    await prepare(drive_service, agent)
+    hosted_drive = drive_service.drive.hosted
+    hosted_drive.hosted_write_gate = lambda _number: None
+    hosted_drive.person_root(1).mkdir(parents=True, mode=0o700, exist_ok=True)
+    hosted_drive._ensure_person(1)
+    staging = hosted_drive.storage_area(1, "staging")
+
+    own_view = staging / f"view-wr1-foo-{'a' * 32}"
+    own_part = staging / f"part-wr1-foo-wiki-{'b' * 32}"
+    sibling_view = staging / f"view-wr1-foo-bar-{'c' * 32}"
+    sibling_wiki_view = staging / f"view-wr1-foo-wiki-{'d' * 32}"
+    sibling_part = staging / f"part-wr1-foo-bar-output-{'e' * 32}"
+    for path in (own_view, own_part, sibling_view, sibling_wiki_view, sibling_part):
+        path.mkdir(mode=0o700)
+
+    hosted_drive.archive_epoch(1, "foo", 1, 2, "wiki")
+
+    archive = hosted_drive.storage_area(1, "retained") / "foo" / "epoch-1-to-2"
+    assert not own_view.exists() and (archive / f"stage-{own_view.name}").is_dir()
+    assert not own_part.exists() and (archive / f"stage-{own_part.name}").is_dir()
+    assert sibling_view.is_dir() and not (archive / f"stage-{sibling_view.name}").exists()
+    assert sibling_wiki_view.is_dir() and not (archive / f"stage-{sibling_wiki_view.name}").exists()
+    assert sibling_part.is_dir() and not (archive / f"stage-{sibling_part.name}").exists()
+
+
+async def test_hosted_sync_raw_crash_leaves_recoverable_staging_dir(drive_service, agent, monkeypatch):
+    await prepare(drive_service, agent)
+    hosted_drive = drive_service.drive.hosted
+    hosted_drive.hosted_write_gate = lambda _number: None
+    hosted_drive.person_root(1).mkdir(parents=True, mode=0o700, exist_ok=True)
+    hosted_drive._ensure_person(1)
+
+    shared_raw = hosted_drive.shared / "starter" / "raw"
+    shared_raw.mkdir(parents=True, exist_ok=True)
+    (shared_raw / "doc.txt").write_bytes(b"Synthetic hosted original")
+    view_dir = hosted_drive.person_root(1) / "starter"
+    (view_dir / "raw").mkdir(parents=True, exist_ok=True)
+
+    staging = hosted_drive.storage_area(1, "staging")
+    seen_entries = []
+    real_link = os.link
+
+    def observe_link(src, dst):
+        seen_entries.extend(staging.iterdir())
+        return real_link(src, dst)
+
+    monkeypatch.setattr(os, "link", observe_link)
+    hosted_drive._sync_raw(1, "starter", view_dir, {"files": {"raw/doc.txt": "a" * 64}}, True, {})
+
+    assert seen_entries, "expected _sync_raw to stage in .staging/"
+    # Simulate an unclean crash leaving the staged entry behind: recover_hosted must clean it up, not raise.
+    for entry in seen_entries:
+        if entry.name.startswith("part-wr1-starter-raw-"):
+            entry.mkdir(parents=True, mode=0o700, exist_ok=True)
+            (entry / "original").write_bytes(b"partial")
+        else:
+            entry.write_bytes(b"partial")
+    hosted_drive.recover_hosted(1)
+    assert list(staging.iterdir()) == []

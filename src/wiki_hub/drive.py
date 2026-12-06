@@ -3,12 +3,12 @@
 The application owns every projected tree. One shared tree per wiki holds the
 accepted revision; each person gets a private view built from hard links to it,
 containing only the wikis they may read. People with write access get a private,
-writable copy of `wiki/`; everything else stays read-only. Saved pages are
-published as attributed commits after a quiet period, merged per file, and kept
-as conflict copies rather than overwriting newer accepted changes. A file's owner
+writable copy of `wiki/` and `output/`. Contributors and writers can drop
+sources into app-owned sticky directories under `raw/`. Saved edits publish as
+attributed commits after a quiet period, with conflicting saves kept as copies. A file's owner
 needs no privilege to set its ACL, so access changes apply synchronously with the
 grant change that requires them. The file server's account agent only manages
-device accounts.
+device and hosted session accounts.
 """
 
 import ctypes
@@ -24,9 +24,14 @@ import struct
 import tempfile
 import time
 import uuid
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
+from functools import wraps
 from pathlib import Path
 
-from .gitstore import CONTENT_DIRS, LFS_POINTER, content_path
+from .drive_ignore import SHELL_FILES, ignored_name, ignored_paths
+from .drive_storage import DriveStorage, StorageError
+from .gitstore import CONTENT_DIRS, LFS_POINTER, GitError, content_path
 
 log = logging.getLogger(__name__)
 
@@ -35,22 +40,46 @@ DEVICE_UID_BASE = 600000
 PERSON_GID_BASE = 700000
 DRIVE_GROUP_GID = 699999
 DRIVE_GROUP = "wikidrive"
+RUNTIME_GID_BASE = 800000
+SESSION_UID_BASE = 900000
+AGENT_CONTRACT = "drive-agent/3"
+ACCOUNT_CONTRACT = "drive-agent/2"
+VIEW_GROUP = re.compile(r"w[pr][0-9]+")
 BUILD_XATTR = "user.wiki-hub.build"
+PROJECTION_VERSION = 3
 ACL_XATTR = "system.posix_acl_access"
 LFS_BATCH_LIMIT = 1024
-# Explorer acts on these when a folder is merely opened (custom names, icons from
-# network paths). A wiki writer must not be able to make readers' computers do so.
-SHELL_FILES = re.compile(r"(?i)(desktop\.ini|autorun\.inf|.*\.(lnk|url|scf|library-ms|searchconnector-ms))")
 DEFAULT_ACL_XATTR = "system.posix_acl_default"
-# Only Markdown pages under wiki/ are published from the drive; nothing ingests.
 EDITABLE = re.compile(r"(?i)[^/]+\.md")
-# Editor temporaries, hidden files and our own conflict copies are never published.
-IGNORED = re.compile(r"(?i)(~\$.*|\..*|.*\.(tmp|bak|swp|swx)|.*~|4913|.* \(your edit, conflict [^)]*\)\.md)")
-# Entries the application set aside for a person; never published, even as folders.
-SET_ASIDE = re.compile(r".* \(your file, conflict [^)]*\)")
+SET_ASIDE = re.compile(r".* \(your file, conflict [^)]*\)(?:\.[^/]+)?")
 PARK_SECONDS = 600
-READ_ONLY_TOPS = ("raw", "reference", "output")
+EDIT_TOPS = ("wiki", "output")
 UNDEFINED = 0xFFFFFFFF
+PERMISSION_DENIED = "Permission denied reading this drive file."
+HISTORY_SECONDS = 7 * 24 * 60 * 60
+
+
+def editable(path):
+    return path.startswith("output/") or EDITABLE.fullmatch(path.rsplit("/", 1)[-1]) is not None
+
+
+def stat_key(info):
+    return [info.st_size, info.st_mtime_ns, info.st_ino, info.st_ctime_ns]
+
+
+def open_file_wait(report):
+    return ("Waiting for the drive agent upgrade" if report is None
+            else "Waiting for a fresh file-server open-file report.")
+
+
+def text_content(data):
+    if b"\0" in data:
+        return False
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return True
 
 
 def acl_value(users=(), groups=(), owner=7):
@@ -69,6 +98,47 @@ def acl_value(users=(), groups=(), owner=7):
 def blob_oid(data):
     """Git's object ID for file content, so edits compare directly with accepted blobs."""
     return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+@contextmanager
+def directory_beneath(root, relative):
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    with ExitStack() as opened:
+        descriptor = root if isinstance(root, int) else os.open(root, flags)
+        if not isinstance(root, int):
+            opened.callback(os.close, descriptor)
+        for name in Path(relative).parts:
+            descriptor = os.open(name, flags, dir_fd=descriptor)
+            opened.callback(os.close, descriptor)
+        yield descriptor
+
+
+def drop_tree_stats(path, limit=1024):
+    """Record every retired entry without following symlinks or reading file bytes."""
+    root = path.lstat()
+    entries = {".": [*stat_key(root), stat.S_ISDIR(root.st_mode)]}
+
+    def scan(directory, prefix):
+        with os.scandir(directory) as children:
+            for child in children:
+                if len(entries) >= limit:
+                    raise DriveError("The retired drop contains too many entries.")
+                info = child.stat(follow_symlinks=False)
+                name = prefix + child.name
+                folder = stat.S_ISDIR(info.st_mode)
+                entries[name] = [*stat_key(info), folder]
+                if folder:
+                    with directory_beneath(directory, child.name) as nested:
+                        if not os.path.samestat(os.fstat(nested), info):
+                            raise DriveError("A retired drop folder changed during the scan.")
+                        scan(nested, name + "/")
+
+    if stat.S_ISDIR(root.st_mode):
+        with directory_beneath(path, ".") as directory:
+            if not os.path.samestat(os.fstat(directory), root):
+                raise DriveError("The retired drop changed during the scan.")
+            scan(directory, "")
+    return entries
 
 
 def open_beneath(root, relative):
@@ -113,6 +183,16 @@ def read_beneath(root, relative, limit=None):
         return LargeFile(digest.hexdigest())
 
 
+def read_stable(root, relative, key, limit):
+    with open_beneath(root, relative) as stream:
+        if stat_key(os.fstat(stream.fileno())) != key:
+            raise DriveUnavailable("The drive file changed while being read.")
+        data = stream.read(limit + 1)
+        if len(data) != key[0] or stat_key(os.fstat(stream.fileno())) != key:
+            raise DriveUnavailable("The drive file changed while being read.")
+    return data
+
+
 class LargeFile(str):
     """The blob ID of a file too large to hold in memory; it is never published."""
 
@@ -148,7 +228,38 @@ def person_group(number):
     return f"wp{number}"
 
 
-def read_acl_groups(path):
+def runtime_group(number):
+    return f"wr{number}"
+
+
+def session_account(number):
+    return f"ws{number}"
+
+
+@dataclass(frozen=True)
+class Audience:
+    prefix: str
+    gid_base: int
+    area: str
+    stage_prefix: str
+
+
+PEOPLE = Audience("wp", PERSON_GID_BASE, "views", "")
+RUNTIMES = Audience("wr", RUNTIME_GID_BASE, "sessions", "wr")
+
+
+@dataclass(frozen=True)
+class EditBuffer:
+    drive: "Drive"
+    number: int
+    subject: str
+    kind: str = "drive-edit"
+    title: str = "Edit wiki pages from the network drive"
+    origin: str = "the drive"
+    client: str | None = None
+
+
+def read_acl_groups(path, base=PERSON_GID_BASE):
     try:
         data = os.getxattr(path, ACL_XATTR)
     except OSError as exc:
@@ -159,7 +270,7 @@ def read_acl_groups(path):
     for offset in range(4, len(data), 8):
         tag, perm, ident = struct.unpack_from("<HHI", data, offset)
         if tag == 0x08 and perm & 4:
-            groups.add(ident - PERSON_GID_BASE)
+            groups.add(ident - base)
     return groups
 
 
@@ -176,6 +287,41 @@ def exchange(source, target):
         raise DriveError(f"Atomic exchange failed ({errno.errorcode.get(code, code)}).")
 
 
+def install_file(temporary, destination, expected=False, *, keep):
+    """Consume a staged file, retaining any unchecked file displaced by exchange."""
+    displaced = checked = False
+    try:
+        if expected is False:
+            os.replace(temporary, destination)
+        elif expected is None:
+            # A rename would overwrite a file created after the absent-path check.
+            try:
+                os.link(temporary, destination)
+            except FileExistsError:
+                return False
+        else:
+            try:
+                exchange(temporary, destination)
+            except DriveError:
+                if not destination.exists():
+                    return False
+                raise
+            displaced = True
+            checked = current_oid(destination.parent, Path(temporary).name) == expected
+            if not checked:
+                # A second save can arrive at destination while the displaced
+                # page is hashed. Keep what rollback moves out, even if it looks
+                # like our staged content: an editor may still hold its inode.
+                exchange(temporary, destination)
+                return False
+        return True
+    finally:
+        if displaced:
+            keep(temporary, checked)
+        if os.path.lexists(temporary):
+            os.unlink(temporary)
+
+
 def remove_tree(path):
     def writable(function, name, _info):
         os.chmod(os.path.dirname(name), 0o700)
@@ -185,26 +331,44 @@ def remove_tree(path):
         shutil.rmtree(path, onexc=writable)
 
 
-def desktop_ini(title):
-    # Explorer shows this name for a read-only folder while the path stays stable.
+def display_name(title):
+    """Normalize display text without allowing Shell indirect resource syntax."""
     clean = re.sub(r"[\x00-\x1f]", " ", title).strip() or "Wiki"
-    return ("\ufeff[.ShellClassInfo]\r\nLocalizedResourceName=" + clean + "\r\n").encode("utf-16-le")
+    return "Wiki " + clean if clean.startswith("@") else clean
+
+
+def desktop_ini(title):
+    # Win32 removes one outer quote pair. Wrap even quote-bearing titles so
+    # Explorer receives the same literal label as the other surfaces.
+    clean = display_name(title)
+    return ('\ufeff[.ShellClassInfo]\r\nLocalizedResourceName="' + clean + '"\r\n').encode("utf-16-le")
+
+
+def hosted_write(function):
+    @wraps(function)
+    def qualified(self, number, *args, **kwargs):
+        self.qualify_write(number)
+        return function(self, number, *args, **kwargs)
+    return qualified
 
 
 class Drive:
-    def __init__(self, settings, git):
-        self.settings, self.git = settings, git
+    def __init__(self, settings, git, audience=PEOPLE):
+        self.settings, self.git, self.audience = settings, git, audience
+        self.hosted_write_gate = None
         self.enabled = settings.drive_enabled
+        self.hosted = self if audience is RUNTIMES else Drive(settings, git, RUNTIMES)
         if not self.enabled:
             return
         self.root = Path(settings.drive_dir)
-        # Accepted trees, never served directly; people's views link to them.
         self.shared = self.root / "shared"
-        self.views = self.root / "views"
+        self.views = self.root / audience.area
         self.inbox = self.root / "inbox"
         self.staging = self.root / "staging"
         # A writer's pages moved out of reach while their access changes.
         self.parked = self.root / "parked"
+        # Source-filesystem recovery trees preserve writes through held handles.
+        self.retained = self.root / "retained"
         # Derived LFS objects live with the trees, outside backed-up state.
         self.lfs_root = self.root / "lfs"
         self.control = Path(settings.drive_control_dir)
@@ -215,21 +379,57 @@ class Drive:
     # Filesystem layout ---------------------------------------------------
 
     def prepare(self):
+        # Record the original roots durably before any served tree or account file.
+        try:
+            DriveStorage(self.settings).prepare()
+        except StorageError as exc:
+            raise DriveError(str(exc)) from exc
         for path, mode in ((self.root, 0o755), (self.inbox, 0o711), (self.shared, 0o700), (self.views, 0o711),
-                           (self.staging, 0o700), (self.lfs_root, 0o700), (self.parked, 0o700),
+                           (self.staging, 0o700), (self.lfs_root, 0o700), (self.parked, 0o700), (self.retained, 0o700),
                            (self.meta, 0o700), (self.meta / "views", 0o700), (self.meta / "parked", 0o700),
                            (self.unpublished, 0o700), (self.control, 0o700), (self.control / "secrets", 0o700)):
             path.mkdir(parents=True, exist_ok=True)
             os.chmod(path, mode)
+        self._verify_storage_receipt()
         for leftover in self.staging.iterdir():
+            if re.match(r"(?:view|person)-wr[0-9]+-", leftover.name):
+                continue  # Historical hosted buffers wait for explicit copied-state adoption.
             # A crash while restoring a parked writer can leave their only copy
             # in an unfinished view. Retain it before cleaning derived staging.
-            match = re.fullmatch(r"view-([0-9]+)-([a-z][a-z0-9-]*)-[a-f0-9]{32}", leftover.name)
+            match = re.fullmatch(r"view-(wr)?([0-9]+)-([a-z][a-z0-9-]*)-[a-f0-9]{32}", leftover.name)
             if match and not leftover.is_symlink() and (leftover / "wiki").is_dir():
-                self.retain(int(match[1]), match[2], "View creation was interrupted.", live=leftover / "wiki")
-            remove_tree(leftover)
+                views = self.hosted if match[1] else self
+                for top in EDIT_TOPS:
+                    views.retain(int(match[2]), match[3], "View creation was interrupted.", live=leftover / top)
+                views._retire_tree(leftover, int(match[2]), match[3])
+            else:
+                remove_tree(leftover)
+        for group in self.retained.iterdir():
+            if re.fullmatch(r"wp[0-9]+", group.name) and group.is_dir() and not group.is_symlink():
+                views = self
+                for folder in group.iterdir():
+                    if folder.name.startswith("."):
+                        continue
+                    views._finish_retirements(int(group.name[2:]), folder.name)
+
+    def group(self, number):
+        return f"{self.audience.prefix}{number}"
+
+    def stage(self, number):
+        return f"{self.audience.stage_prefix}{number}"
+
+    @property
+    def storage_receipt(self):
+        return self.settings.state_dir / "drive-storage-receipt.json"
+
+    def _verify_storage_receipt(self):
+        try:
+            DriveStorage(self.settings).verify()
+        except StorageError as exc:
+            raise DriveError(str(exc)) from exc
 
     def prepare_inbox(self, number):
+        self._verify_storage_receipt()
         path = self.inbox / person_group(number)
         if path.is_symlink():
             raise DriveError("The inbox must not be a symlink.")
@@ -242,6 +442,7 @@ class Drive:
         return path.name
 
     def manifest(self, slug):
+        self._verify_storage_receipt()
         path = self.meta / (slug + ".json")
         try:
             data = json.loads(path.read_text())
@@ -260,11 +461,20 @@ class Drive:
         fd, temporary = tempfile.mkstemp(dir=path.parent)
         with os.fdopen(fd, "w") as stream:
             json.dump(data, stream)
+            if self.audience is RUNTIMES:
+                stream.flush()
+                os.fsync(stream.fileno())
         os.replace(temporary, path)
+        if self.audience is RUNTIMES:
+            descriptor = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(descriptor)
+            finally:
+                os.close(descriptor)
 
     def projected(self, slug):
         data = self.manifest(slug)
-        return {"revision": data["revision"]} if data else None
+        return {"revision": data["revision"]} if data and data.get("version") == PROJECTION_VERSION else None
 
     # Accepted content ----------------------------------------------------
 
@@ -273,11 +483,13 @@ class Drive:
 
         Entries are omitted when the revision is already ``projected``.
         """
+        self._verify_storage_receipt()
         repo = self.git.sync(wiki)
         revision = self.git.revision(repo)
         if revision == projected:
             return {"revision": revision, "entries": None, "repo": str(repo)}
         entries = {}
+        guide_oid = None
         raw = self.git.run(repo, "ls-tree", "-r", "-z", "--full-tree", revision)
         for entry in raw.split(b"\0"):
             if not entry:
@@ -285,7 +497,10 @@ class Drive:
             metadata, path = entry.split(b"\t", 1)
             mode, kind, oid = metadata.decode().split()
             path = path.decode("utf-8", "surrogateescape")
-            if kind != "blob" or mode not in ("100644", "100755") or path.split("/", 1)[0] not in CONTENT_DIRS:
+            if path == "AGENTS.md" and kind == "blob" and mode in ("100644", "100755"):
+                guide_oid = oid
+            if (kind != "blob" or mode not in ("100644", "100755") or path.split("/", 1)[0] not in CONTENT_DIRS
+                    or path.endswith("/.gitignore")):
                 continue
             try:
                 content_path(path)
@@ -296,7 +511,9 @@ class Drive:
                 log.warning("Drive skipped a file Windows Explorer would act on in %s", wiki["slug"])
                 continue
             entries[path] = oid
-        return {"revision": revision, "entries": entries, "repo": str(repo)}
+        for path in self.git.check_ignore(repo, revision, entries):
+            del entries[path]
+        return {"revision": revision, "entries": entries, "repo": str(repo), "guide_oid": guide_oid}
 
     def _write_blobs(self, wiki, snapshot, target, needed):
         """Write Git blobs; LFS pointers become their verified original bytes."""
@@ -371,6 +588,7 @@ class Drive:
 
     def build(self, wiki, snapshot):
         """Build a complete shared tree beside the live one; unchanged files are hard links."""
+        self._verify_storage_receipt()
         slug = wiki["slug"]
         current = self.manifest(slug)
         live = self.shared / slug
@@ -395,7 +613,9 @@ class Drive:
                         pass
                 needed[path] = oid
             self._write_blobs(wiki, snapshot, target, needed)
-            (target / "desktop.ini").write_bytes(desktop_ini(wiki["title"]))
+            if snapshot.get("guide_oid"):
+                with (target / "AGENTS.md").open("wb") as guide:
+                    self.git.run(snapshot["repo"], "cat-file", "blob", snapshot["guide_oid"], output_file=guide)
             for directory, subdirectories, files in os.walk(target):
                 for name in files:
                     os.chmod(os.path.join(directory, name), 0o444)
@@ -410,6 +630,7 @@ class Drive:
 
     def install(self, slug, built):
         """Publish a finished shared tree atomically; views are relinked afterwards."""
+        self._verify_storage_receipt()
         live = self.shared / slug
         if live.exists():
             exchange(built["path"], live)
@@ -417,11 +638,12 @@ class Drive:
             os.rename(built["path"], live)
         self._save_json(self.meta / (slug + ".json"), {
             "build": built["build"], "revision": built["revision"], "title": built["title"],
-            "files": built["files"]})
+            "version": PROJECTION_VERSION, "files": built["files"]})
         remove_tree(built["path"])
 
     def collect(self, slug):
         """Delete fetched originals that no projected tree links to any more."""
+        self._verify_storage_receipt()
         store = self.lfs_root / slug / "objects"
         if not store.is_dir():
             return
@@ -432,15 +654,28 @@ class Drive:
                     os.unlink(path)
 
 
-    # People's views -------------------------------------------------------
+    # People's and runtimes' views -------------------------------------------
 
     def person_root(self, number):
-        return self.views / person_group(number)
+        return self.views / self.group(number)
+
+    def qualify_write(self, number):
+        if self.audience is RUNTIMES:
+            if self.hosted_write_gate is None:
+                raise DriveUnavailable("Hosted storage has not been qualified.")
+            self.hosted_write_gate(number)
+
+    def storage_area(self, number, area):
+        if self.audience is RUNTIMES:
+            return self.person_root(number) / ("." + area)
+        root = getattr(self, area)
+        return root / self.group(number) if area in {"retained", "unpublished"} else root
 
     def _state_path(self, number, slug):
-        return self.meta / "views" / person_group(number) / (slug + ".json")
+        return self.meta / "views" / self.group(number) / (slug + ".json")
 
     def view_state(self, number, slug):
+        self._verify_storage_receipt()
         return self._read_view_state(self._state_path(number, slug))
 
     def _read_view_state(self, path):
@@ -448,43 +683,164 @@ class Drive:
             state = json.loads(path.read_text())
         except (OSError, ValueError):
             return None
-        if (not isinstance(state, dict) or state.get("mode") not in ("read", "write")
+        if (not isinstance(state, dict) or state.get("mode") not in ("read", "contribute", "write")
                 or not isinstance(state.get("base"), dict) or not isinstance(state.get("stat", {}), dict)):
             return None
         return state
 
+    @hosted_write
     def save_view_state(self, number, slug, state):
+        self._verify_storage_receipt()
         self._save_json(self._state_path(number, slug), state)
 
     def view_people(self):
+        self._verify_storage_receipt()
+        if not self.views.is_dir():
+            return []
         return sorted(int(path.name[2:]) for path in self.views.iterdir()
-                      if re.fullmatch(r"wp[0-9]+", path.name) and not path.is_symlink())
+                      if re.fullmatch(self.audience.prefix + r"[0-9]+", path.name) and not path.is_symlink())
 
     def view_wikis(self, number):
+        self._verify_storage_receipt()
         root = self.person_root(number)
         if not root.is_dir():
             return []
-        return sorted(path.name for path in root.iterdir() if not path.is_symlink() and path.is_dir())
+        return sorted(path.name for path in root.iterdir()
+                      if not path.name.startswith(".") and not path.is_symlink() and path.is_dir())
 
+    @hosted_write
+    def ensure_person(self, number):
+        self._verify_storage_receipt()
+        return self._ensure_person(number)
+
+    @hosted_write
     def _ensure_person(self, number):
+        if self.audience is RUNTIMES:
+            legacy = (self.parked / f"wr{number}", self.retained / f"wr{number}", self.unpublished / f"wr{number}")
+            if (any(path.exists() for path in legacy)
+                    or any(path.name.startswith((f"view-wr{number}-", f"person-wr{number}-"))
+                           for path in self.staging.iterdir())
+                    or any(path.name.startswith(f"wr{number}-") for path in self.parked.iterdir())):
+                raise DriveError("Historical hosted buffers need verified copied-state adoption before reuse.")
+        if not self.views.exists():
+            self.views.mkdir(exist_ok=True)
+            os.chmod(self.views, 0o711)
         root = self.person_root(number)
         if root.is_symlink():
             raise DriveError("A drive view must not be a symlink.")
-        root.mkdir(mode=0o700, exist_ok=True)
+        if self.audience is not RUNTIMES:
+            root.mkdir(mode=0o700, exist_ok=True)
         os.chmod(root, 0o700)
-        # Only this person's devices may enter; they cannot add top-level entries.
-        os.setxattr(root, ACL_XATTR, acl_value(groups=[(PERSON_GID_BASE + number, 5)]))
+        # Only this group's accounts may enter; they cannot add top-level entries.
+        os.setxattr(root, ACL_XATTR, acl_value(groups=[(self.audience.gid_base + number, 5)]))
+        if self.audience is RUNTIMES:
+            for area in ("staging", "parked", "retained", "unpublished"):
+                private = self.storage_area(number, area)
+                if private.is_symlink():
+                    raise DriveError("Hosted private storage must not be a symlink.")
+                private.mkdir(mode=0o700, exist_ok=True)
+                os.chmod(private, 0o700)
         return root
+
+    @hosted_write
+    def recover_hosted(self, number):
+        """Recover private stages only after the caller qualifies this runtime's storage."""
+        if self.audience is not RUNTIMES:
+            raise DriveError("Hosted recovery requires a runtime view.")
+        root = self.storage_area(number, "staging")
+        if not root.exists():
+            return
+        for staged in root.iterdir():
+            match = re.fullmatch(rf"view-wr{number}-([a-z][a-z0-9-]*)-[a-f0-9]{{32}}", staged.name)
+            if staged.is_symlink() or not staged.is_dir():
+                raise DriveError("Hosted staging needs copied-state recovery.")
+            if match:
+                slug = match[1]
+                if (staged / "wiki").is_dir():
+                    for top in EDIT_TOPS:
+                        self.retain(number, slug, "Hosted view creation was interrupted.", live=staged / top)
+                    self._retire_tree(staged, number, slug)
+                else:
+                    remove_tree(staged)
+            elif re.fullmatch(rf"part-wr{number}-[a-z][a-z0-9-]*-[a-f0-9]{{32}}", staged.name):
+                remove_tree(staged)
+            else:
+                raise DriveError("Hosted staging identity is unknown; retain it for copied-state recovery.")
+
+    @hosted_write
+    def archive_epoch(self, number, slug, previous_epoch, target_epoch, scope):
+        """Preserve original trees after writer closure; replay renames without overwriting."""
+        if self.audience is not RUNTIMES:
+            raise DriveError("Epoch archives are only for hosted projections.")
+        self._ensure_person(number)
+        archive = self.storage_area(number, "retained") / slug / f"epoch-{previous_epoch}-to-{target_epoch}"
+        metadata = archive / "EPOCH.json"
+        sources = [(self.person_root(number) / slug, "projection"),
+                   (self.storage_area(number, "parked") / slug, "parked"),
+                   (self.storage_area(number, "unpublished") / slug, "unpublished"),
+                   (self._state_path(number, slug), "view-state.json"),
+                   (self._park_state_path(number, slug), "parked-state.json")]
+        stage_pattern = re.compile(
+            rf"(?:view-wr{number}-{re.escape(slug)}|"
+            rf"part-wr{number}-{re.escape(slug)}-(?:wiki|output|raw|reference))-[a-f0-9]{{32}}"
+        )
+        sources.extend((path, "stage-" + path.name) for path in self.storage_area(number, "staging").iterdir()
+                       if stage_pattern.fullmatch(path.name))
+        if not archive.exists() and not any(path.exists() or path.is_symlink() for path, _ in sources):
+            return
+        archive.mkdir(mode=0o700, parents=True, exist_ok=True)
+        document = {"runtime": number, "previous_epoch": previous_epoch, "target_epoch": target_epoch,
+                    "scope": scope, "sources": [[str(path.relative_to(self.root)) if path.is_relative_to(self.root)
+                                                  else str(path.relative_to(self.settings.state_dir)), name]
+                                                 for path, name in sources]}
+        if metadata.exists():
+            saved = json.loads(metadata.read_text())
+            if any(saved[key] != document[key] for key in ("runtime", "previous_epoch", "target_epoch", "scope")):
+                raise DriveError("An epoch archive has conflicting provenance.")
+        else:
+            self._save_json(metadata, document)
+        for source, name in sources:
+            self.qualify_write(number)
+            destination = archive / name
+            if source.exists() or source.is_symlink():
+                if destination.exists() or destination.is_symlink():
+                    if (source in (self._state_path(number, slug), self._park_state_path(number, slug))
+                            and not source.is_symlink() and not destination.is_symlink()
+                            and source.read_bytes() == destination.read_bytes()):
+                        source.unlink()
+                        fd = os.open(source.parent, os.O_RDONLY | os.O_DIRECTORY)
+                        try:
+                            os.fsync(fd)
+                        finally:
+                            os.close(fd)
+                        continue
+                    raise DriveError("Epoch archive has both old and replacement trees; manual recovery is required.")
+                # State manifests can live on a different filesystem. Copy those
+                # small metadata files durably; projection bytes are same-project renames.
+                if source in (self._state_path(number, slug), self._park_state_path(number, slug)):
+                    self._save_json(destination, json.loads(source.read_text()))
+                    source.unlink()
+                else:
+                    os.rename(source, destination)
+                for parent in {source.parent, destination.parent}:
+                    fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY)
+                    try:
+                        os.fsync(fd)
+                    finally:
+                        os.close(fd)
+        self._save_json(archive / "PRESERVED.json", {"complete": True})
 
     def _writable_acl(self, number, directory):
         perm = 7 if directory else 6
-        value = acl_value(users=[(os.getuid(), perm)], groups=[(PERSON_GID_BASE + number, perm)],
+        value = acl_value(users=[(os.getuid(), perm)], groups=[(self.audience.gid_base + number, perm)],
                           owner=7 if directory else 6)
         return value
 
     def _link_subtree(self, slug, top, target):
-        """Hard-link a read-only part of the shared tree into a staged directory."""
+        """Materialize immutable files; hosted projects cannot share source inodes."""
         source = self.shared / slug / top
+        number = int(target.relative_to(self.views).parts[0][2:]) if self.audience is RUNTIMES else None
+        self.qualify_write(number)
         # Explicit modes: mkdir's mode is reduced by the process umask.
         target.mkdir()
         os.chmod(target, 0o755)
@@ -493,14 +849,128 @@ class Drive:
         for directory, subdirectories, files in os.walk(source):
             relative = Path(directory).relative_to(source)
             for name in subdirectories:
+                self.qualify_write(number)
                 (target / relative / name).mkdir()
                 os.chmod(target / relative / name, 0o755)
             for name in files:
-                os.link(Path(directory) / name, target / relative / name)
+                destination = target / relative / name
+                if self.audience is RUNTIMES:
+                    self.qualify_write(number)
+                    shutil.copyfile(Path(directory) / name, destination)
+                    os.chmod(destination, 0o444)
+                else:
+                    os.link(Path(directory) / name, destination)
 
-    def _copy_writable(self, number, slug, target, files=None):
-        """A private, writable copy of wiki/ for one writer."""
-        source = self.shared / slug / "wiki"
+    @hosted_write
+    def _sync_raw(self, number, slug, view, shared, refresh, copies):
+        raw = view / "raw"
+        group = self.audience.gid_base + number
+        permissions = acl_value(groups=[(group, 7)])
+        drop_permissions = acl_value(users=[(os.getuid(), 7)])
+        directories = {"raw": raw}
+        originals = {path: oid for path, oid in shared["files"].items() if path.startswith("raw/")}
+        def qualify(folder):
+            info = folder.lstat()
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+                raise DriveError("An accepted original needs an application-owned directory.")
+            if stat.S_IMODE(info.st_mode) != 0o3770:
+                os.chmod(folder, 0o3700)
+                os.setxattr(folder, DEFAULT_ACL_XATTR, drop_permissions)
+                os.setxattr(folder, ACL_XATTR, permissions)
+                os.chmod(folder, 0o3770)
+
+        qualify(raw)
+        if not refresh:
+            return False
+        deferred = False
+        previous_copies = dict(copies)
+        copies.clear()
+        for path, oid in sorted(originals.items()):
+            parent = "raw"
+            blocked = False
+            for part in Path(path).parts[1:-1]:
+                name = parent + "/" + part
+                if name not in directories:
+                    folder = view / name
+                    try:
+                        info = folder.lstat()
+                    except FileNotFoundError:
+                        info = None
+                    if info and (info.st_uid != os.getuid() or not stat.S_ISDIR(info.st_mode)):
+                        blocked = deferred = True
+                        break
+                    if info is None:
+                        folder.mkdir(mode=0o700)
+                    qualify(folder)
+                    directories[name] = folder
+                parent = name
+            if blocked:
+                continue
+            destination = view / path
+            source = self.shared / slug / path
+            try:
+                info = destination.lstat()
+            except FileNotFoundError:
+                info = None
+            if info and (info.st_uid != os.getuid() or not stat.S_ISREG(info.st_mode)):
+                deferred = True
+                continue
+            if self.audience is PEOPLE and info and os.path.samestat(info, source.stat()):
+                continue
+            if self.audience is RUNTIMES and info and previous_copies.get(path) == [oid, stat_key(info)]:
+                copies[path] = previous_copies[path]
+                continue
+            if info:
+                destination.unlink()
+            if self.audience is PEOPLE:
+                os.link(source, destination)
+            else:
+                stage_dir = self.storage_area(number, "staging") / f"part-wr{number}-{slug}-raw-{uuid.uuid4().hex}"
+                stage_dir.mkdir(mode=0o700)
+                staged_file = stage_dir / "original"
+                try:
+                    with source.open("rb") as incoming, staged_file.open("wb") as staged:
+                        shutil.copyfileobj(incoming, staged)
+                        staged.flush()
+                    os.chmod(staged_file, 0o444)
+                    os.link(staged_file, destination)
+                finally:
+                    remove_tree(stage_dir)
+                # Removing the staged hard link updates destination ctime before recording stat_key.
+                copies[path] = [oid, stat_key(destination.lstat())]
+        obsolete = []
+        for directory, children, names in os.walk(raw, topdown=True):
+            folder = Path(directory)
+            children[:] = [name for name in children if self._accepted_raw_dir(folder / name)]
+            if folder.relative_to(view).as_posix() not in directories:
+                obsolete.append(folder)
+            for name in names:
+                file = folder / name
+                info = file.lstat()
+                if (stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
+                        and stat.S_IMODE(info.st_mode) == 0o444 and file.relative_to(view).as_posix() not in originals):
+                    file.unlink()
+        for folder in reversed(obsolete):
+            try:
+                folder.rmdir()
+            except OSError as exc:
+                if exc.errno not in (errno.ENOTEMPTY, errno.EEXIST):
+                    raise
+        return deferred
+
+    @staticmethod
+    def _accepted_raw_dir(path):
+        return Drive._accepted_raw_info(path.lstat())
+
+    @staticmethod
+    def _accepted_raw_info(info):
+        return (stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid()
+                and stat.S_IMODE(info.st_mode) == 0o3770)
+
+    @hosted_write
+    def _copy_writable(self, number, slug, target, files=None, *, top="wiki"):
+        """A private writable content tree for one writer."""
+        source = self.shared / slug / top
         target.mkdir(mode=0o770)
         self._set_writable(number, target, True)
         base = {}
@@ -511,33 +981,103 @@ class Drive:
                     (target / relative / name).mkdir(mode=0o770)
                     self._set_writable(number, target / relative / name, True)
                 for name in names:
-                    path = "wiki/" + (relative / name).as_posix() if str(relative) != "." else "wiki/" + name
+                    path = top + "/" + (relative / name).as_posix()
                     self._place(number, Path(directory) / name, target / relative / name, path)
                     if files is not None:
                         base[path] = files.get(path)
         return base
 
+    @hosted_write
     def _set_writable(self, number, path, directory):
         os.chmod(path, 0o770 if directory else 0o660)
         os.setxattr(path, ACL_XATTR, self._writable_acl(number, directory))
         if directory:
             os.setxattr(path, DEFAULT_ACL_XATTR, self._writable_acl(number, True))
 
-    def _place(self, number, source, destination, path):
+    @staticmethod
+    def _write_generated(path, data):
+        try:
+            info = path.lstat()
+            if (stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_nlink == 1
+                    and stat.S_IMODE(info.st_mode) == 0o444 and path.read_bytes() == data):
+                return
+        except FileNotFoundError:
+            pass
+        descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=".generated-")
+        try:
+            with os.fdopen(descriptor, "wb") as stream:
+                stream.write(data)
+                os.fchmod(stream.fileno(), 0o444)
+            os.replace(temporary, path)
+        finally:
+            Path(temporary).unlink(missing_ok=True)
+
+    @staticmethod
+    def _folder_guide(mode):
+        rules = ["- `reference/` is read-only."]
+        if mode == "write":
+            rules += ["- Edit Markdown under `wiki/` and files under `output/`. "
+                      "Saved edits publish after the quiet period.",
+                      "- If an edit conflicts, your version stays in a conflict copy and is not published."]
+        else:
+            rules += ["- `wiki/` and `output/` are read-only."]
+        if mode == "read":
+            rules += ["- `raw/` is read-only."]
+        else:
+            rules += ["- Copy new source files or a folder into `raw/`, then close them. "
+                      "Accepted originals are read-only.",
+                      "- A top-level drop or folder is filed automatically. "
+                      "A file or bundle dropped into an accepted folder stays in that folder."]
+        return "\n".join(rules)
+
+    @hosted_write
+    def root_guides(self, number, wikis, status_html=None):
+        root = self.person_root(number)
+        if not root.is_dir() or root.is_symlink():
+            return
+        lines = ["# Working on the Wiki drive", "", "This drive gives you access to your Wiki Hub wikis.", "",
+                 "## Your wikis", ""]
+        lines += [f"- `{slug}/` — {label} ({role})" + (f" · {mode} view" if mode != role else "")
+                  for slug, label, role, mode in wikis]
+        lines += ["", "## Folder rules", ""]
+        for mode in dict.fromkeys(mode for _, _, _, mode in wikis):
+            lines += [f"### {mode}", "", self._folder_guide(mode), ""]
+        lines += ["Open `Wiki status.html` for source drop status. "
+                  "Use `wiki status JOB_ID --wait` to wait for a job.",
+                  "Never run Git on this drive; use a separate local clone if you need Git.", ""]
+        self._write_generated(root / "AGENTS.md", "\n".join(lines).encode())
+        if status_html is not None:
+            self._write_generated(root / "Wiki status.html", status_html)
+
+    def _wiki_guide(self, slug, view, role, mode):
+        accepted = self.shared / slug / "AGENTS.md"
+        header = (f"# Working on this drive\n\nDrive role: **{role}**. View mode: **{mode}**.\n\n"
+                  f"{self._folder_guide(mode)}\n\n"
+                  "Open `../Wiki status.html` for drops, or use `wiki status JOB_ID --wait` for jobs. "
+                  "Never run Git on this drive.\n\n---\n\n")
+        guide = accepted.read_bytes() if accepted.is_file() else b""
+        self._write_generated(view / "AGENTS.md", header.encode() + guide)
+
+    @hosted_write
+    def _place(self, number, source, destination, path, expected=False):
         """Copy an accepted file into a writer's view; only pages become writable."""
         fd, temporary = tempfile.mkstemp(dir=destination.parent, prefix=".drive-")
+        handed_off = False
         try:
             with os.fdopen(fd, "wb") as output, open(source, "rb") as stream:
                 shutil.copyfileobj(stream, output)
-            if EDITABLE.fullmatch(destination.name):
+            if editable(path):
                 self._set_writable(number, temporary, False)
             else:
                 os.chmod(temporary, 0o444)
-            os.replace(temporary, destination)
+            handed_off = True
+            return install_file(temporary, destination, expected,
+                                keep=lambda staged, checked: self._keep_staged(number, destination, staged, checked))
         finally:
-            if os.path.exists(temporary):
+            if not handed_off and os.path.lexists(temporary):
                 os.unlink(temporary)
 
+    @hosted_write
     def _make_parents(self, number, slug, path):
         """Create missing folders inside a writer's wiki/ with the writable ACL."""
         live = self.person_root(number) / slug
@@ -561,19 +1101,99 @@ class Drive:
                 return target
         raise DriveError("Too many conflicting copies of one drive entry.")
 
-    def _swap_in(self, staged, live):
+    @hosted_write
+    def _retirement_path(self, number, slug, state=None):
+        folder = self.storage_area(number, "retained") / slug / uuid.uuid4().hex
+        folder.mkdir(parents=True, mode=0o700)
+        self._save_json(folder / "STATE.json", state)
+        return folder / "incoming"
+
+    def _drain_retired(self, source, entries, parent):
+        """Move one directory into a flat inode store; return new pending entries."""
+        descriptor = os.open(source, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        pending = []
+        try:
+            with os.scandir(descriptor) as children:
+                names = [entry.name for entry in children]
+            for name in names:
+                folder = entries / uuid.uuid4().hex
+                folder.mkdir(mode=0o700)
+                # JSON's ASCII escapes round-trip surrogateescaped byte names.
+                # Parent IDs reconstruct names without expanding on-disk paths.
+                self._save_json(folder / "NAME.json", {"parent": parent, "name": name})
+                os.rename(name, folder / "incoming", src_dir_fd=descriptor)
+                pending.append(folder)
+        finally:
+            os.close(descriptor)
+        source.rmdir()
+        return pending
+
+    @hosted_write
+    def _finish_retirements(self, number, slug):
+        root = self.storage_area(number, "retained") / slug
+        if not root.exists():
+            return
+        for folder in root.iterdir():
+            if folder.name.startswith("epoch-"):
+                continue
+            entries = folder / "entries"
+            entries.mkdir(mode=0o700, exist_ok=True)
+            # A parent can already be empty/removed while children are pending.
+            # Scan flat entries independently of the original incoming root.
+            pending = [folder, *entries.iterdir()]
+            try:
+                while pending:
+                    entry = pending.pop()
+                    source = entry / "incoming"
+                    try:
+                        info = source.lstat()
+                    except FileNotFoundError:
+                        continue
+                    if stat.S_ISDIR(info.st_mode):
+                        parent = None if entry == folder else entry.name
+                        pending.extend(self._drain_retired(source, entries, parent))
+                    else:
+                        # The private parent prevents directory-handle swaps.
+                        os.rename(source, entry / "FILE")
+            except OSError as exc:
+                # Concurrent creation can make rmdir fail. All moved nodes are
+                # flat and replayable; never delete the remaining incoming data.
+                raise DriveError("Drive recovery is incomplete; close editors and retry.") from exc
+
+    def _retire_tree(self, path, number, slug, state=None):
+        self._finish_retirements(number, slug)
+        os.rename(path, self._retirement_path(number, slug, state))
+        self._finish_retirements(number, slug)
+
+    def _swap_in(self, staged, live, retirement=None):
         if live.exists():
-            exchange(staged, live)
-            remove_tree(staged)
+            if retirement is not None:
+                # Put staging in private recovery BEFORE exchange, so the old
+                # writer's tree moves directly out of the served namespace.
+                retained = self._retirement_path(*retirement)
+                os.rename(staged, retained)
+                exchange(retained, live)
+                self._finish_retirements(retirement[0], retirement[1])
+            else:
+                exchange(staged, live)
+                remove_tree(staged)
         else:
             os.rename(staged, live)
 
-    def materialize(self, number, wiki, mode):
-        """Bring one person's view of one wiki to the shared revision and access mode."""
+    @hosted_write
+    def materialize(self, number, wiki, mode, *, label=None, role=None):
+        """Refresh accepted content and this viewer's independent Explorer metadata."""
+        self._verify_storage_receipt()
+        if self.audience is RUNTIMES:
+            self._ensure_person(number)
+            self.recover_hosted(number)
         slug = wiki["slug"]
+        role = role or mode
+        self._finish_retirements(number, slug)
         shared = self.manifest(slug)
         if shared is None:
             return False
+        metadata = desktop_ini(wiki.get("title", shared.get("title", slug)) if label is None else label)
         root = self._ensure_person(number)
         live = root / slug
         if mode != "write":
@@ -583,79 +1203,133 @@ class Drive:
             self.withdraw(number, slug)
         files = shared["files"]
         if not live.exists():
-            staged = self.staging / f"view-{number}-{slug}-{uuid.uuid4().hex}"
+            staged = self.storage_area(number, "staging") / f"view-{self.stage(number)}-{slug}-{uuid.uuid4().hex}"
             staged.mkdir()
             os.chmod(staged, 0o755)
+            base, parked, copies = {}, None, {}
             try:
-                os.link(self.shared / slug / "desktop.ini", staged / "desktop.ini")
-                for top in READ_ONLY_TOPS:
-                    self._link_subtree(slug, top, staged / top)
-                base, parked = {}, None
-                if mode == "write":
-                    parked = self._unpark(number, slug, staged / "wiki")
-                    if parked is None:
-                        base = self._copy_writable(number, slug, staged / "wiki", files)
+                ini = staged / "desktop.ini"
+                ini.write_bytes(metadata)
+                os.chmod(ini, 0o444)
+                self._link_subtree(slug, "reference", staged / "reference")
+                if self.audience is RUNTIMES and mode != "read":
+                    (staged / "raw").mkdir()
                 else:
-                    self._link_subtree(slug, "wiki", staged / "wiki")
+                    self._link_subtree(slug, "raw", staged / "raw")
+                if mode != "read":
+                    self._sync_raw(number, slug, staged, shared, True, copies)
+                if mode == "write":
+                    parked = self._unpark(number, slug, staged)
+                    if parked is None:
+                        for top in EDIT_TOPS:
+                            base.update(self._copy_writable(number, slug, staged / top, files, top=top))
+                    elif not (staged / "output").exists():
+                        parked["base"].update(self._copy_writable(number, slug, staged / "output", files, top="output"))
+                else:
+                    for top in EDIT_TOPS:
+                        self._link_subtree(slug, top, staged / top)
+                self._wiki_guide(slug, staged, role, mode)
                 os.rename(staged, live)
             except BaseException:
                 if parked is not None and (staged / "wiki").is_dir():
                     self._park_path(number, slug).mkdir(mode=0o700)
                     self._save_json(self._park_state_path(number, slug), parked)
-                    os.rename(staged / "wiki", self._park_path(number, slug) / "wiki")
+                    for top in EDIT_TOPS:
+                        if (staged / top).is_dir():
+                            os.rename(staged / top, self._park_path(number, slug) / top)
                 remove_tree(staged)
                 raise
             state = parked or {"base": base, "stat": {}}
             state.pop("parked", None)
-            state.update(mode=mode, revision=shared["revision"], build=shared["build"])
+            state.update(mode=mode, revision=shared["revision"], build=shared["build"], writable_trees=True,
+                         raw_copies=copies)
             if parked is not None:
                 # Access came back (a role or setting change in progress): the
                 # person's pages return unchanged and follow accepted content.
-                self._sync_writable(number, slug, state, files)
+                self._sync_writable(number, slug, state, files, revision=shared["revision"])
             self.save_view_state(number, slug, state)
             return True
         # Any rebuild of the shared tree, even at the same revision, relinks views.
         stale = state.get("build") != shared["build"]
-        if stale:
-            for top in READ_ONLY_TOPS:
-                staged = self.staging / f"view-{number}-{slug}-{top}-{uuid.uuid4().hex}"
+        try:
+            ini = live / "desktop.ini"
+            info = ini.lstat()
+            relabel = (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                       or stat.S_IMODE(info.st_mode) != 0o444 or ini.read_bytes() != metadata)
+        except OSError:
+            relabel = True
+        prefix = "part" if self.audience is RUNTIMES else "view"
+
+        def replace_top(top, writable=False, retire=False):
+            name = f"{prefix}-{self.stage(number)}-{slug}-{top}-{uuid.uuid4().hex}"
+            staged = self.storage_area(number, "staging") / name
+            base = self._copy_writable(number, slug, staged, files, top=top) if writable else {}
+            if not writable:
                 self._link_subtree(slug, top, staged)
-                self._swap_in(staged, live / top)
+            self._swap_in(staged, live / top, retirement=(number, slug, state) if retire else None)
+            return base
+
+        if stale:
+            replace_top("reference")
+        if mode == "read":
+            if stale or state["mode"] != "read":
+                replace_top("raw", retire=state["mode"] != "read")
+                state.pop("raw_copies", None)
+        else:
+            state["raw_pending"] = self._sync_raw(number, slug, live, shared,
+                                                   stale or state["mode"] == "read" or state.get("raw_pending"),
+                                                   state.setdefault("raw_copies", {}))
+        if stale or relabel:
             temporary = live / f".desktop-{uuid.uuid4().hex}"
-            os.link(self.shared / slug / "desktop.ini", temporary)
-            os.replace(temporary, live / "desktop.ini")
-        if mode == "read" and (stale or state["mode"] == "write"):
+            try:
+                temporary.write_bytes(metadata)
+                os.chmod(temporary, 0o444)
+                os.replace(temporary, live / "desktop.ini")
+            finally:
+                temporary.unlink(missing_ok=True)
+        if mode != "write" and (stale or state["mode"] == "write"):
             if state["mode"] == "write":
                 self.retain(number, slug, "Write access ended before these edits were published.")
-            staged = self.staging / f"view-{number}-{slug}-wiki-{uuid.uuid4().hex}"
-            self._link_subtree(slug, "wiki", staged)
-            self._swap_in(staged, live / "wiki")
+            for top in EDIT_TOPS:
+                replace_top(top, retire=state["mode"] == "write")
             state["base"], state["stat"] = {}, {}
-        elif mode == "write" and state["mode"] == "read":
-            staged = self.staging / f"view-{number}-{slug}-wiki-{uuid.uuid4().hex}"
-            base = self._copy_writable(number, slug, staged, files)
-            self._swap_in(staged, live / "wiki")
+        elif mode == "write" and state["mode"] != "write":
+            base = {path: oid for top in EDIT_TOPS for path, oid in replace_top(top, writable=True).items()}
             state["base"], state["stat"] = base, {}
         elif mode == "write":
-            self._sync_writable(number, slug, state, files)
+            if not state.get("writable_trees"):
+                state["base"].update(replace_top("output", writable=True))
+            self._sync_writable(number, slug, state, files, revision=shared["revision"])
+        state["writable_trees"] = True
+        self._wiki_guide(slug, live, role, mode)
         state["mode"], state["revision"], state["build"] = mode, shared["revision"], shared["build"]
         self.save_view_state(number, slug, state)
         return True
 
-    def _sync_writable(self, number, slug, state, files):
+    @hosted_write
+    def _sync_writable(self, number, slug, state, files, *, revision=None):
         """Follow accepted changes for pages this person has not changed; keep their edits."""
         live = self.person_root(number) / slug
-        current = self.scan(number, slug, state)["files"]
-        accepted = {path: oid for path, oid in files.items() if path.startswith("wiki/")}
+        scan = self.scan(number, slug, state, revision=revision)
+        current, ignored = scan["files"], set(scan["ignored"])
+        accepted = {path: oid for path, oid in files.items() if path.startswith(("wiki/", "output/"))}
+        excluded = ignored_paths(self.git, self.git.repo(slug), revision,
+                                 state["base"].keys() - accepted.keys())
         moved = []  # Folders set aside for an accepted file; the person's copy keeps their pages.
         for path in sorted(set(accepted) | set(state["base"])):
             if path.startswith(tuple(moved)):
                 state["base"].pop(path, None)
                 state["stat"].pop(path, None)
                 continue
+            if path in scan["invalid"] or path.startswith(tuple(scan["unavailable"])):
+                continue
             new, base, mine = accepted.get(path), state["base"].get(path), current.get(path)
-            page = EDITABLE.fullmatch(path.rsplit("/", 1)[-1])
+            if path in excluded or path in ignored:
+                mine = current_oid(live, path)
+            page = editable(path)
             if mine != base and page:
+                if path in excluded:
+                    state["base"].pop(path, None)
                 continue  # The person's own page edit (or deletion); the publisher merges it.
             try:
                 destination = live / path
@@ -673,7 +1347,9 @@ class Drive:
                             destination.unlink()
                     else:
                         self._make_parents(number, slug, path)
-                        self._place(number, self.shared / slug / path, destination, path)
+                        if not self._place(number, self.shared / slug / path, destination, path,
+                                           expected=mine if page else False):
+                            continue
                     state["stat"].pop(path, None)
             except OSError:
                 log.warning("A drive view of %s could not follow one accepted file; retrying later", slug)
@@ -683,97 +1359,181 @@ class Drive:
             else:
                 state["base"][path] = new
 
-    def scan(self, number, slug, state, live=None):
+    def scan(self, number, slug, state, live=None, *, revision=None):
         """Current pages in a writer's view, hashing only files whose metadata changed.
 
         Hidden folders, editor temporaries and links are skipped. A page that could
         not be published as it is (an invalid path, not UTF-8, too large) is reported
         instead of blocking the person's other edits, and is not taken as a deletion.
         """
-        live = live or self.person_root(number) / slug / "wiki"
-        root = live.parent
+        self._verify_storage_receipt()
+        revision = (revision or state.get("revision")) if live is None else None
+        root = live.parent if live is not None else self.person_root(number) / slug
+        trees = [live] if live is not None else [root / top for top in EDIT_TOPS
+                                                 if top == "wiki" or state.get("writable_trees")]
         cache = state.setdefault("stat", {})
+        output_kinds = state.get("output_kinds", {})
         rejected = state.get("rejected", {})
         seen, files, ignored, unpublishable, invalid, present = {}, {}, [], [], {}, set()
-        unavailable = []  # Unreadable or linked folders cannot establish page deletions.
+        unavailable, binaries = [], set()
 
         def unreadable(error):
-            folder = Path(error.filename) if error.filename else live
+            folder = Path(error.filename) if error.filename else root
             relative = folder.relative_to(root).as_posix()
             unavailable.append(relative + "/")
             invalid[relative] = "This folder could not be read; its pages were kept."
 
-        real = live.is_dir() and not live.is_symlink()
-        if real:
-            for directory, subdirectories, names in os.walk(live, onerror=unreadable):
+        candidates = {}
+        for tree in trees:
+            if not tree.is_dir() or tree.is_symlink():
+                unavailable.append(tree.name + "/")
+                continue
+            for directory, subdirectories, names in os.walk(tree, onerror=unreadable):
                 kept = []
                 for name in subdirectories:
                     full = Path(directory) / name
-                    if full.is_symlink():
-                        unavailable.append("wiki/" + full.relative_to(live).as_posix() + "/")
-                    elif not name.startswith(".") and not SET_ASIDE.fullmatch(name):
+                    if full.is_symlink() or name.startswith(".") or SET_ASIDE.fullmatch(name):
+                        unavailable.append(full.relative_to(root).as_posix() + "/")
+                    else:
                         kept.append(name)
                 subdirectories[:] = kept
                 for name in names:
                     full = Path(directory) / name
-                    path = "wiki/" + full.relative_to(live).as_posix()
+                    path = full.relative_to(root).as_posix()
                     present.add(path)
-                    info = full.lstat()
+                    try:
+                        info = full.lstat()
+                    except FileNotFoundError:
+                        continue
                     if not stat.S_ISREG(info.st_mode):
                         continue
-                    if IGNORED.fullmatch(name) or SET_ASIDE.fullmatch(name):
-                        ignored.append(path)
-                        continue
-                    key = [info.st_size, info.st_mtime_ns, info.st_ino]
-                    cached = cache.get(path)
-                    if cached and cached[:3] == key:
-                        oid, problem = cached[3], cached[4] if len(cached) > 4 else None
-                    else:
-                        try:
-                            data = read_beneath(root, path, limit=self.settings.upload_limit)
-                        except (OSError, DriveError):
-                            continue
-                        if isinstance(data, LargeFile):
-                            oid, problem = str(data), None
-                            if EDITABLE.fullmatch(name):
-                                problem = "This page is larger than the server accepts."
-                        else:
-                            oid, problem = blob_oid(data), None
-                            if EDITABLE.fullmatch(name):
-                                problem = self._page_problem(path, data)
-                    seen[path] = [*key, oid, problem]
-                    files[path] = oid
-                    if not EDITABLE.fullmatch(name):
-                        if state["base"].get(path) != oid:
-                            unpublishable.append(path)
-                    elif problem and state["base"].get(path) != oid:
-                        invalid[path] = problem
-                    elif rejected.get(path) == oid:
-                        invalid[path] = "Publication was refused; change the page to retry."
+                    candidates[path] = info
+        base_paths = {path for path in state["base"] if path.split("/", 1)[0] in {tree.name for tree in trees}}
+        omitted = ignored_paths(self.git, self.git.repo(slug), revision, candidates.keys() | base_paths)
+        omitted.update(path for path in candidates
+                       if any(ignored_name(part, directory=True) for part in path.split("/")[:-1])
+                       and path not in base_paths)
+        ignored.extend(sorted(omitted & candidates.keys()))
+        for path, info in candidates.items():
+            if path in omitted:
+                continue
+            key = stat_key(info)
+            cached = cache.get(path)
+            if cached and len(cached) == 7 and [*cached[:3], cached[5]] == key:
+                oid, problem, binary = cached[3], cached[4], cached[6]
+            else:
+                try:
+                    data = read_beneath(root, path, limit=self.settings.upload_limit)
+                except PermissionError:
+                    invalid[path] = PERMISSION_DENIED
+                    seen[path] = [*key[:3], None, PERMISSION_DENIED, key[3], False]
+                    continue
+                except (OSError, DriveError):
+                    continue
+                if isinstance(data, LargeFile):
+                    oid, problem, binary = str(data), "This file is larger than the server accepts.", False
+                else:
+                    oid, problem = blob_oid(data), self._page_problem(path, data) if editable(path) else None
+                    binary = path.startswith("output/") and not text_content(data)
+            seen[path] = [*key[:3], oid, problem, key[3], binary]
+            if oid is None:
+                invalid[path] = problem
+                continue
+            files[path] = oid
+            if binary:
+                binaries.add(path)
+            if not editable(path):
+                if state["base"].get(path) != oid:
+                    unpublishable.append(path)
+            elif problem and state["base"].get(path) != oid:
+                invalid[path] = problem
+            elif rejected.get(path) == oid:
+                invalid[path] = "Publication was refused; change the file to retry."
         state["stat"] = seen
         edits = {path: oid for path, oid in files.items()
-                 if EDITABLE.fullmatch(path.rsplit("/", 1)[-1]) and state["base"].get(path) != oid
+                 if editable(path) and state["base"].get(path) != oid
                  and path not in invalid}
         # Only a page that is really gone is a deletion; a link or unreadable
         # entry in its place (or in place of a folder above it) is not.
-        if real:
-            edits.update({path: None for path in state["base"]
-                          if path not in present and EDITABLE.fullmatch(path.rsplit("/", 1)[-1])
-                          and not path.startswith(tuple(unavailable))})
+        edits.update({path: None for path in base_paths
+                      if path not in present and path not in omitted and editable(path)
+                      and not path.startswith(tuple(unavailable))})
+        # An output deletion or a text replacement can still change an accepted binary.
+        base_kinds = {}
+        for path in edits:
+            base = state["base"].get(path)
+            if not path.startswith("output/") or not base or path in binaries:
+                continue
+            old = cache.get(path)
+            if base in output_kinds:
+                binary = output_kinds[base]
+            elif old and len(old) == 7 and old[3] == base:
+                binary = old[6]
+            else:
+                repo = self.git.repo(slug)
+                try:
+                    size = int(self.git.run(repo, "cat-file", "-s", base))
+                    binary = size > self.settings.upload_limit or not text_content(
+                        self.git.run(repo, "cat-file", "blob", base))
+                except GitError:
+                    binary = True
+            base_kinds[base] = binary
+            if binary:
+                binaries.add(path)
+        state["output_kinds"] = base_kinds
+        state["binary_edits"] = sorted(edits.keys() & binaries)
         # Track content, including deletions, independently of the stat cache.
         # Rehashing after publication or changing another page must not delay it.
         pending, stamp = state.get("pending", {}), time.time()
-        state["pending"] = {
-            path: pending[path] if path in pending and pending[path][0] == oid else [oid, stamp]
-            for path, oid in edits.items()
-        }
+        state["pending"] = {}
+        report = self.open_files(number)
+        open_files = report.get(slug, {}) if isinstance(report, dict) else report
+        for path, oid in edits.items():
+            signature = seen.get(path) if path in binaries else oid
+            previous = pending.get(path, [])
+            held = path in binaries and (not isinstance(open_files, dict)
+                                         or path in open_files or (signature and signature[2] in open_files.values()))
+            state["pending"][path] = (previous if previous and previous[0] == signature and not held
+                                      else [signature, stamp])
+        state["attention"] = invalid | ({path: open_file_wait(open_files) for path in edits.keys() & binaries}
+                                        if not isinstance(open_files, dict) else {})
         return {"files": files, "edits": edits, "ignored": ignored, "unpublishable": sorted(unpublishable),
-                "invalid": invalid}
+                "invalid": invalid, "unavailable": unavailable, "binary": binaries, "open_files": open_files}
 
     def ready_edits(self, scan, state, force=False):
-        cutoff = time.time() - self.settings.drive_edit_quiet_seconds
+        now, quiet = time.time(), self.settings.drive_edit_quiet_seconds
         return {path: oid for path, oid in scan["edits"].items()
-                if force or state["pending"][path][1] <= cutoff}
+                if (path not in scan["binary"] and (force or state["pending"][path][1] <= now - quiet))
+                or (path in scan["binary"] and isinstance(scan["open_files"], dict)
+                    and path not in scan["open_files"]
+                    and (oid is None or state["stat"][path][2] not in scan["open_files"].values())
+                    and state["pending"][path][1] <= now - quiet)}
+
+    def verify_binary_outputs(self, number, slug, state, paths):
+        if not paths:
+            return
+        report = self.open_files(number)
+        if not isinstance(report, dict):
+            raise DriveUnavailable(open_file_wait(report))
+        held = report.get(slug, {})
+        deadline = time.time() - self.settings.drive_edit_quiet_seconds
+        root = self.person_root(number) / slug
+        for path in paths:
+            cached = state["stat"].get(path)
+            if (path in held or (cached and cached[2] in held.values())
+                    or state["pending"][path][1] > deadline):
+                raise DriveUnavailable("An output file is not ready to publish.")
+            try:
+                with open_beneath(root, path) as stream:
+                    current = stat_key(os.fstat(stream.fileno()))
+            except FileNotFoundError:
+                if cached is None:
+                    continue
+                raise DriveUnavailable("An output file changed before publication.") from None
+            except (OSError, DriveError) as exc:
+                raise DriveUnavailable("An output file changed before publication.") from exc
+            if cached is None or current != [*cached[:3], cached[5]]:
+                raise DriveUnavailable("An output file changed before publication.")
 
     def _page_problem(self, path, data):
         try:
@@ -783,24 +1543,26 @@ class Drive:
             return "This page name or folder cannot be published."
         if len(data) > self.settings.upload_limit:
             return "This page is larger than the server accepts."
-        try:
-            data.decode("utf-8")
-        except UnicodeDecodeError:
+        if path.startswith("wiki/") and not text_content(data):
             return "Save this page as UTF-8 to publish it."
         return None
 
     def read_page(self, number, slug, path):
+        self._verify_storage_receipt()
         return read_beneath(self.person_root(number) / slug, path)
 
     def page_oid(self, number, slug, path):
+        self._verify_storage_receipt()
         return current_oid(self.person_root(number) / slug, path)
 
+    @hosted_write
     def write_page(self, number, slug, path, data, expected=False):
         """Replace one page in a writer's view (merged result or accepted version).
 
-        With expected (a blob ID, or None for absent), nothing changes unless the
-        page still holds exactly that: a newer save by the person always wins.
+        With expected (a blob ID, or None for absent), install only against that
+        version. Concurrent saves stay visible or in never-published conflict copies.
         """
+        self._verify_storage_receipt()
         if expected is not False and self.page_oid(number, slug, path) != expected:
             return False
         destination = self.person_root(number) / slug / path
@@ -810,88 +1572,136 @@ class Drive:
             return True
         self._make_parents(number, slug, path)
         fd, temporary = tempfile.mkstemp(dir=destination.parent, prefix=".drive-")
+        handed_off = False
         try:
             with os.fdopen(fd, "wb") as output:
                 output.write(data)
             self._set_writable(number, temporary, False)
-            if expected is None or expected is False:
-                os.replace(temporary, destination)
-                return True
-            # Swap atomically, then confirm the page moved out is the one checked: a save
-            # landing between the check and the swap is put back instead of overwritten.
-            try:
-                exchange(temporary, destination)
-            except DriveError:
-                if not destination.exists():
-                    return False  # Deleted meanwhile; the person's change wins.
-                raise
-            if current_oid(destination.parent, temporary.rsplit("/", 1)[-1]) != expected:
-                exchange(temporary, destination)
-                return False
-            return True
+            handed_off = True
+            return install_file(temporary, destination, expected,
+                                keep=lambda staged, checked: self._keep_staged(number, destination, staged, checked))
         finally:
-            if os.path.exists(temporary):
+            if not handed_off and os.path.lexists(temporary):
                 os.unlink(temporary)
 
+    @hosted_write
+    def _keep_staged(self, number, destination, temporary, checked=False):
+        """Retain the inode: even a checked version can have an open editor handle."""
+        stamp = time.strftime("%Y-%m-%d %H%M%S", time.gmtime())
+        relative = destination.relative_to(self.person_root(number))
+        slug = relative.parts[0]
+        if checked:
+            # Keep normal refreshes out of the person's conflict list. A hardlink
+            # in private backed-up state follows later writes to the same inode.
+            folder = self.storage_area(number, "unpublished") / slug / ("held-" + uuid.uuid4().hex)
+            folder.mkdir(parents=True, mode=0o700)
+            try:
+                os.link(temporary, folder / "HELD", follow_symlinks=False)
+            except OSError as exc:
+                folder.rmdir()
+                if exc.errno != errno.EXDEV:
+                    raise
+                # Separate filesystems cannot retain an inode in private state;
+                # keep a reachable link in the view and stream a backup below.
+            else:
+                (folder / "PAGE.txt").write_text(relative.as_posix() + "\n")
+                return
+        wiki_path = Path(*relative.parts[1:]).as_posix()
+        stem, extension = os.path.splitext(destination.name)
+        label = "your file" if wiki_path.startswith("output/") else "your edit"
+        while len(f"{stem} ({label}, conflict {stamp} 99){extension}".encode()) > 255 and stem:
+            stem = stem[:-1]
+        for counter in range(100):
+            name = f"{stem} ({label}, conflict {stamp}{'' if not counter else f' {counter}'}){extension}"
+            target = destination.with_name(name)
+            try:
+                os.link(temporary, target, follow_symlinks=False)
+            except FileExistsError:
+                continue
+            # The link keeps writes through an editor's existing handle visible.
+            relative = target.relative_to(self.person_root(number))
+            slug, path = relative.parts[0], Path(*relative.parts[1:]).as_posix()
+            folder = (self.storage_area(number, "unpublished") / slug
+                      / (stamp.replace(" ", "T") + "-" + uuid.uuid4().hex))
+            retained = folder / path
+            retained.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            with open_beneath(self.person_root(number) / slug, path) as source, open(retained, "wb") as output:
+                shutil.copyfileobj(source, output)
+            os.chmod(retained, 0o600)
+            return
+        raise DriveError("Too many conflict copies of one page; staged content was kept.")
+
+    @hosted_write
     def conflict_copy(self, number, slug, path, data, stamp):
-        stem = path.rsplit("/", 1)[-1][:-3]
+        self._verify_storage_receipt()
+        name = path.rsplit("/", 1)[-1]
+        stem, extension = os.path.splitext(name)
+        label = "your file" if path.startswith("output/") else "your edit"
         # Keep the copy's name within the 255-byte file name limit.
-        while len(f"{stem} (your edit, conflict {stamp} 99).md".encode()) > 255:
+        while len(f"{stem} ({label}, conflict {stamp} 99){extension}".encode()) > 255 and stem:
             stem = stem[:-1]
         folder = path.rsplit("/", 1)[0] + "/" if "/" in path else ""
         for counter in range(100):
-            name = f"{stem} (your edit, conflict {stamp}{'' if not counter else f' {counter}'}).md"
+            name = f"{stem} ({label}, conflict {stamp}{'' if not counter else f' {counter}'}){extension}"
             if self.page_oid(number, slug, folder + name) is None and not (
                     self.person_root(number) / slug / (folder + name)).exists():
-                break
-        else:
-            raise DriveError("Too many conflict copies of one page.")
-        self.write_page(number, slug, folder + name, data)
-        self._keep(number, slug, stamp, {folder + name: data})
-        return folder + name
+                if self.write_page(number, slug, folder + name, data, expected=None):
+                    self._keep(number, slug, stamp, {folder + name: data})
+                    return folder + name
+        raise DriveError("Too many conflict copies of one page.")
 
+    @hosted_write
     def _keep(self, number, slug, stamp, pages):
-        folder = self.unpublished / person_group(number) / slug / (stamp.replace(" ", "T") + "-" + uuid.uuid4().hex)
+        folder = self.storage_area(number, "unpublished") / slug / (stamp.replace(" ", "T") + "-" + uuid.uuid4().hex)
         for path, data in pages.items():
             destination = folder / path
             destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             destination.write_bytes(data)
             os.chmod(destination, 0o600)
 
+    @hosted_write
     def retain(self, number, slug, reason, live=None, state=None):
         """Keep everything a writer saved and did not publish in backed-up state.
 
         That is changed pages, pages that could not be published and any other
         file they saved under wiki/, before their folder becomes read-only or goes.
         """
+        self._verify_storage_receipt()
         if state is None and live is None:
             state = self.view_state(number, slug)
         if state is not None and state.get("mode") != "write":
             return []
-        live = live or self.person_root(number) / slug / "wiki"
+        if live is None:
+            root = self.person_root(number) / slug
+            trees = EDIT_TOPS if not state or state.get("writable_trees") else ("wiki",)
+            return [path for top in trees for path in self.retain(number, slug, reason, root / top, state)]
         if not live.is_dir() or live.is_symlink():
             return []
         has_deletions = False
         if state is None:
             # With no trustworthy base, every regular file may be someone's work.
-            # Never infer edits/deletions or republish this recovery copy.
-            paths = set()
-            for directory, subdirectories, names in os.walk(live, onerror=scan_failed):
-                subdirectories[:] = [name for name in subdirectories if not (Path(directory) / name).is_symlink()]
-                for name in names:
-                    full = Path(directory) / name
-                    if stat.S_ISREG(full.lstat().st_mode):
-                        paths.add("wiki/" + full.relative_to(live).as_posix())
+            paths, scanned = set(), set()
             reason = "View metadata was missing or invalid; retained files require manual recovery. " + reason
         else:
             scan = self.scan(number, slug, state, live)
             paths = {path for path, oid in scan["edits"].items() if oid is not None}
             paths.update(scan["invalid"], scan["unpublishable"])
+            scanned = set(scan["files"])
             has_deletions = any(oid is None for oid in scan["edits"].values())
+        # Publication deliberately skips conflicts, hidden stages and editor
+        # temporaries. Recovery must retain their CURRENT bytes, including files
+        # in ignored folders, before any view is removed or replaced.
+        for directory, subdirectories, names in os.walk(live, onerror=scan_failed):
+            subdirectories[:] = [name for name in subdirectories if not (Path(directory) / name).is_symlink()]
+            for name in names:
+                full = Path(directory) / name
+                path = live.name + "/" + full.relative_to(live).as_posix()
+                if path not in scanned and stat.S_ISREG(full.lstat().st_mode):
+                    paths.add(path)
         if not paths and not has_deletions:
             return []
         stamp = time.strftime("%Y-%m-%d %H%M%S", time.gmtime())
-        folder = self.unpublished / person_group(number) / slug / (stamp.replace(" ", "T") + "-" + uuid.uuid4().hex)
+        folder = self.storage_area(number, "unpublished") / slug / (stamp.replace(" ", "T") + "-" + uuid.uuid4().hex)
         kept = []
         for path in sorted(paths):
             destination = folder / path
@@ -910,12 +1720,96 @@ class Drive:
         log.warning("Retained %d unpublished drive files for %s", len(kept), slug)
         return kept
 
+    def _drop_retirements(self, number, area):
+        if self.audience is PEOPLE:
+            return self.retained / (".drop-" + area) / self.group(number)
+        return self.storage_area(number, "retained") / (".drop-" + area)
+
+    @hosted_write
+    def retire_drop(self, number, slug, relative, key, verify, *, duplicate=False, parent_inode=None):
+        """Remove accepted bytes from the view, restoring unverified entries when possible."""
+        root = self.person_root(number) / slug
+        path = Path(relative)
+        with directory_beneath(root, path.parent) as parent:
+            info = os.fstat(parent)
+            if (not self._accepted_raw_info(info) if parent_inode is None else info.st_ino != parent_inode):
+                return False
+            try:
+                current = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+            except FileNotFoundError:
+                return False
+            if stat_key(current) != key:
+                return False
+            recovery = self._drop_retirements(number, "recovery") / uuid.uuid4().hex
+            recovery.mkdir(parents=True, mode=0o700)
+            retired = recovery / "incoming"
+            self._save_json(recovery / "STATE.json", {"wiki": slug, "path": relative})
+            os.rename(path.name, retired, src_dir_fd=parent)
+            try:
+                before = drop_tree_stats(retired)
+                verified = verify(retired) and drop_tree_stats(retired) == before
+            except (OSError, DriveError, RecursionError):
+                verified = False
+            if not verified:
+                if self._restore_drop(retired, parent, path.name):
+                    remove_tree(recovery)
+                return False
+            if duplicate:
+                remove_tree(recovery)
+            else:
+                self._save_json(recovery / "HOLD.json", {"expires": time.time() + HISTORY_SECONDS, "entries": before})
+                holds = self._drop_retirements(number, "hold")
+                holds.mkdir(parents=True, exist_ok=True, mode=0o700)
+                recovery.rename(holds / recovery.name)
+        return True
+
+    def drop_retirement_people(self):
+        self._verify_storage_receipt()
+        if self.audience is RUNTIMES:
+            return self.view_people()
+        holds = self.retained / ".drop-hold"
+        if not holds.is_dir():
+            return []
+        return [int(path.name[2:]) for path in holds.iterdir()
+                if re.fullmatch(r"wp[0-9]+", path.name) and path.is_dir() and not path.is_symlink()]
+
+    def prune_drop_retirements(self, number, now):
+        holds = self._drop_retirements(number, "hold")
+        if not holds.is_dir():
+            return
+        self.qualify_write(number)
+        for folder in holds.iterdir():
+            try:
+                receipt = json.loads((folder / "HOLD.json").read_text())
+                if receipt["expires"] > now:
+                    continue
+                if drop_tree_stats(folder / "incoming") == receipt["entries"]:
+                    remove_tree(folder)
+                    continue
+            except (OSError, ValueError, KeyError, TypeError, DriveError, RecursionError):
+                pass  # Keep anything that no longer meets the deletion receipt.
+            recovery = self._drop_retirements(number, "recovery")
+            recovery.mkdir(parents=True, exist_ok=True, mode=0o700)
+            folder.rename(recovery / folder.name)
+
+    @staticmethod
+    def _restore_drop(source, parent, name):
+        renameat2 = ctypes.CDLL(None, use_errno=True).renameat2
+        if renameat2(-100, os.fsencode(source), parent, os.fsencode(name), 1) == 0:
+            return True
+        if ctypes.get_errno() != errno.EEXIST:
+            raise DriveError("Could not restore a concurrently changed drop; the recovery copy was retained.")
+        return False
+
     def _park_path(self, number, slug):
-        return self.parked / f"{person_group(number)}-{slug}"
+        if self.audience is RUNTIMES:
+            return self.storage_area(number, "parked") / slug
+        return self.parked / f"{self.group(number)}-{slug}"
 
     def _park_state_path(self, number, slug):
-        return self.meta / "parked" / person_group(number) / (slug + ".json")
+        return self.meta / "parked" / self.group(number) / (slug + ".json")
 
+    @hosted_write
     def _park(self, number, slug):
         """Move a writer's pages out of reach, kept briefly in case access returns."""
         live = self.person_root(number) / slug / "wiki"
@@ -926,9 +1820,11 @@ class Drive:
         target = self._park_path(number, slug)
         target.mkdir(mode=0o700)
         self._save_json(self._park_state_path(number, slug), {**state, "parked": time.time()})
-        os.rename(live, target / "wiki")
+        for top in EDIT_TOPS if state.get("writable_trees") else ("wiki",):
+            os.rename(live.parent / top, target / top)
         return True
 
+    @hosted_write
     def _unpark(self, number, slug, destination):
         """Move parked pages to destination; returns their view state, or None."""
         target, path = self._park_path(number, slug), self._park_state_path(number, slug)
@@ -939,21 +1835,37 @@ class Drive:
         if not (target / "wiki").is_dir():
             self.settle(number, slug)
             return None
-        os.rename(target / "wiki", destination)
+        for top in EDIT_TOPS:
+            if (target / top).is_dir():
+                os.rename(target / top, destination / top)
         path.unlink()
         remove_tree(target)
         return state
 
     def parked_views(self):
-        views = {(int(path.parent.name[2:]), path.stem) for path in (self.meta / "parked").glob("wp*/*.json")}
+        self._verify_storage_receipt()
+        prefix = self.audience.prefix
+        views = {(int(path.parent.name[2:]), path.stem) for path in (self.meta / "parked").glob(prefix + "*/*.json")
+                 if re.fullmatch(prefix + r"[0-9]+", path.parent.name)}
+        if self.audience is RUNTIMES:
+            for number in self.view_people():
+                root = self.storage_area(number, "parked")
+                if root.is_dir() and not root.is_symlink():
+                    views.update((number, path.name) for path in root.iterdir()
+                                 if re.fullmatch(r"[a-z][a-z0-9-]*", path.name)
+                                 and path.is_dir() and not path.is_symlink())
+            return sorted(views)
         for path in self.parked.iterdir():
-            match = re.fullmatch(r"wp([0-9]+)-([a-z][a-z0-9-]*)", path.name)
+            match = re.fullmatch(prefix + r"([0-9]+)-([a-z][a-z0-9-]*)", path.name)
             if match and path.is_dir() and not path.is_symlink():
                 views.add((int(match[1]), match[2]))
         return sorted(views)
 
+    @hosted_write
     def settle(self, number, slug, older_than=None):
         """Retain parked pages whose access did not return, then remove them."""
+        self._verify_storage_receipt()
+        self._finish_retirements(number, slug)
         target, path = self._park_path(number, slug), self._park_state_path(number, slug)
         state = self._read_view_state(path)
         if state is None and not target.exists():
@@ -961,79 +1873,98 @@ class Drive:
             return
         if state and older_than is not None and time.time() - state.get("parked", 0) < older_than:
             return
-        if (target / "wiki").is_dir():
-            self.retain(number, slug, "Access to this wiki ended before these edits were published.",
-                        live=target / "wiki", state=state)
+        for top in EDIT_TOPS:
+            if (target / top).is_dir():
+                self.retain(number, slug, "Access to this wiki ended before these edits were published.",
+                            live=target / top, state=state)
         if target.exists():
-            remove_tree(target)
+            self._retire_tree(target, number, slug, state)
         path.unlink(missing_ok=True)
 
+    @hosted_write
     def withdraw(self, number, slug, park=True):
         """Remove a wiki from one person's view; held directory handles stop resolving.
 
         A writer's pages are parked out of reach first: an access change in
         progress (such as a promotion) restores them; otherwise they are retained.
         """
+        self._verify_storage_receipt()
+        self._finish_retirements(number, slug)
         live = self.person_root(number) / slug
         if live.exists() or live.is_symlink():
             if not live.is_symlink() and not (park and self._park(number, slug)):
                 self.retain(number, slug, "Access to this wiki ended before these edits were published.")
-            retired = self.staging / f"withdrawn-{number}-{slug}-{uuid.uuid4().hex}"
-            os.rename(live, retired)
-            remove_tree(retired)
+            if live.is_symlink():
+                live.unlink()
+            else:
+                self._retire_tree(live, number, slug, self.view_state(number, slug))
         self._state_path(number, slug).unlink(missing_ok=True)
 
+    @hosted_write
     def remove_person(self, number):
+        self._verify_storage_receipt()
+        for folder in self.storage_area(number, "retained").glob("*"):
+            self._finish_retirements(number, folder.name)
         for slug in self.view_wikis(number):
             self.withdraw(number, slug, park=False)
         for parked, slug in self.parked_views():
             if parked == number:
                 self.settle(number, slug)
         root = self.person_root(number)
-        if root.exists():
-            retired = self.staging / f"person-{number}-{uuid.uuid4().hex}"
+        if root.exists() and self.audience is not RUNTIMES:
+            retired = self.staging / f"person-{self.stage(number)}-{uuid.uuid4().hex}"
             os.rename(root, retired)
             remove_tree(retired)
 
-    # Device accounts -----------------------------------------------------
+    # Device and hosted session accounts --------------------------------------
 
-    def publish_accounts(self, generation, people, devices):
-        lines = [f"generation\t{generation}"]
+    def publish_accounts(self, generation, people, devices, runtimes=(), sessions=()):
+        self._verify_storage_receipt()
+        lines = [f"generation\t{generation}", f"contract\t{ACCOUNT_CONTRACT}"]
         lines += [f"person\t{PERSON_GID_BASE + p['number']}\t{person_group(p['number'])}" for p in people]
         for device in devices:
             lines.append("device\t{}\t{}\t{}\t{}".format(
                 DEVICE_UID_BASE + device["number"], device_account(device["number"]),
                 PERSON_GID_BASE + device["person"], "active" if device["active"] else "disabled"))
+        lines += [f"runtime\t{RUNTIME_GID_BASE + number}\t{runtime_group(number)}" for number in runtimes]
+        for session in sessions:
+            lines.append("session\t{}\t{}\t{}\t{}".format(
+                SESSION_UID_BASE + session["number"], session_account(session["number"]),
+                RUNTIME_GID_BASE + session["runtime"], "active" if session["active"] else "disabled"))
         fd, temporary = tempfile.mkstemp(dir=self.control, prefix=".accounts-")
         with os.fdopen(fd, "w") as stream:
             stream.write("\n".join(lines) + "\n")
         os.chmod(temporary, 0o644)
         os.replace(temporary, self.control / "accounts.tsv")
 
-    def write_secret(self, number, password):
-        path = self.control / "secrets" / device_account(number)
+    def write_secret(self, number, password, account=device_account):
+        self._verify_storage_receipt()
+        path = self.control / "secrets" / account(number)
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w") as stream:
             stream.write(password + "\n")
 
-    def discard_secret(self, number):
+    def discard_secret(self, number, account=device_account):
+        self._verify_storage_receipt()
         try:
-            os.unlink(self.control / "secrets" / device_account(number))
+            os.unlink(self.control / "secrets" / account(number))
         except FileNotFoundError:
             pass
 
-    def secret_pending(self, number):
-        return (self.control / "secrets" / device_account(number)).exists()
+    def secret_pending(self, number, account=device_account):
+        self._verify_storage_receipt()
+        return (self.control / "secrets" / account(number)).exists()
 
     def observed(self):
         """The agent's last applied state, or None if it has not reported recently."""
+        self._verify_storage_receipt()
         path = self.settings.drive_observed_file or self.control / "observed.tsv"
         try:
             text = path.read_text()
             age = time.time() - path.stat().st_mtime
         except OSError:
             return None
-        result = {"generation": -1, "devices": {}, "age": age}
+        result = {"generation": -1, "devices": {}, "sessions": {}, "agent": None, "age": age}
         for line in text.splitlines():
             fields = line.split("\t")
             if fields[0] == "generation" and len(fields) == 2 and fields[1].isdigit():
@@ -1041,4 +1972,44 @@ class Drive:
             elif fields[0] == "device" and len(fields) == 5 and re.fullmatch(r"wd[0-9]+", fields[1]):
                 result["devices"][fields[1]] = {"password": fields[2] == "1", "enabled": fields[3] == "1",
                                                 "connected": fields[4] == "1"}
+            elif (fields[0] == "agent" and len(fields) == 3 and fields[1] in (ACCOUNT_CONTRACT, AGENT_CONTRACT)
+                  and re.fullmatch(r"[0-9a-f]{64}", fields[2])):
+                result["agent"] = fields[2]
+                result["contract"] = fields[1]
+            elif (fields[0] == "session" and len(fields) == 5 and re.fullmatch(r"ws[0-9]+", fields[1])
+                  and all(value in ("0", "1") for value in fields[2:])):
+                result["sessions"][fields[1]] = {"password": fields[2] == "1", "enabled": fields[3] == "1",
+                                                 "connected": fields[4] == "1"}
+        return result
+
+    def open_files(self, number):
+        """None is legacy/unknown; a missing v3 snapshot never proves a file closed."""
+        observed = self.observed()
+        if not observed or not 0 <= observed["age"] <= 60:
+            return False
+        if observed.get("contract") == ACCOUNT_CONTRACT:
+            return None
+        if observed.get("contract") != AGENT_CONTRACT:
+            return False
+        path = (self.settings.drive_observed_file or self.control / "observed.tsv").with_name("open-files.json")
+        result = {}
+        try:
+            with path.open("rb") as stream:
+                info = os.fstat(stream.fileno())
+                if not 0 <= time.time() - info.st_mtime <= 10 or info.st_size > 16 * 1024 * 1024:
+                    raise ValueError
+                report = json.loads(stream.read())
+            if report["contract"] != AGENT_CONTRACT or not isinstance(report["files"], list):
+                raise ValueError
+            group = self.group(number)
+            for entry in report["files"]:
+                view, inode = entry["view"], entry["inode"]
+                parts = entry["path"].split("/")
+                if (not VIEW_GROUP.fullmatch(view) or any(part in ("", ".", "..") for part in parts)
+                        or type(inode) is not int or inode < 0):
+                    raise ValueError
+                if view == group and len(parts) > 1:
+                    result.setdefault(parts[0], {})["/".join(parts[1:])] = inode
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            return False
         return result

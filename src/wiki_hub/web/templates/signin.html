@@ -1,15 +1,24 @@
 {% extends "base.html" %}
-{% block title %}Sign in · Wiki Hub{% endblock %}
+{% block title %}{{ 'Signed out' if enabled else 'Sign in' }} · Wiki Hub{% endblock %}
 {% block content %}
 <section class="welcome">
-  <div class="eyebrow">Your knowledge, connected</div>
+  {% if enabled %}
+  <p class="eyebrow">Signed out</p>
+  <h1>You’re signed out of Wiki Hub.</h1>
+  <p class="lead">Your Wiki Hub session has ended.</p>
+  <div class="actions">
+    <a class="button primary" href="/auth/login{% if return_to %}?return_to={{ return_to }}{% endif %}">Sign in again</a>
+  </div>
+  <p class="help">Your identity provider and other apps may still be signed in.</p>
+  {% else %}
+  <p class="eyebrow">Wiki Hub</p>
   <h1>A home for your wikis.</h1>
   <p class="lead">Find your shared knowledge and manage who can use it.</p>
-  {% if enabled %}
-  <a class="button primary" href="/auth/login?return_to={{ return_to }}">Sign in with your identity provider <span aria-hidden="true">↗</span></a>
-  <p class="help">Use the same account you use for your connected apps.</p>
-  {% else %}
-  <div class="notice"><strong>Browser sign-in needs configuration</strong><p>Your administrator can enable the web client. Existing CLI and agent connections continue to use their configured sign-in.</p><a href="https://github.com/benjamin-di/wiki-hub-server/blob/main/docs/web-ui.md" rel="noreferrer">Web setup guide ↗</a></div>
+  <div class="notice">
+    <strong>Browser sign-in needs configuration</strong>
+    <p>Your administrator can enable the web client. Existing CLI and agent connections continue to use their configured sign-in.</p>
+    <p><a href="https://github.com/benjamin-di/wiki-hub-server/blob/main/docs/web-ui.md" rel="noreferrer">Web setup guide ↗</a></p>
+  </div>
   {% endif %}
 </section>
 {% endblock %}

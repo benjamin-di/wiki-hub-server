@@ -120,7 +120,7 @@ async def test_remote_429_busy_exhaustion_fails_without_erasing_other_run(tmp_pa
         busy_wait_seconds=0.03,
         busy_retry_interval=0.01,
     )
-    with pytest.raises(ExtractionError, match="unavailable"):
+    with pytest.raises(ExtractionError, match="busy"):
         await client.extract(request)
     assert len(methods) >= 2
     assert all(m == "PUT" for m in methods)

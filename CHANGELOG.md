@@ -2,6 +2,35 @@
 
 All notable changes are recorded here. This project follows Semantic Versioning.
 
+## [6.12.11] - 2026-12-09
+
+### Fixed
+
+- The public package's test suite no longer includes the fleet-only browser-diagnostics helper test, which failed wherever the shared helper is absent.
+
+### Upgrade
+
+- Action required: none.
+- Rollback: compatible rollback to `6.12.10`.
+
+## [6.12.10] - 2026-12-09
+
+### Fixed
+- The test suite resolves the shared browser-diagnostics helper only from `$FLEET_TOOLS` or a sibling `ci` checkout, no longer from a hard-coded home-directory path.
+
+### Upgrade
+- Action required: none.
+- Rollback: compatible rollback to `6.12.9`.
+
+## [6.12.9] - 2026-12-07
+
+### Fixed
+- Report a distinct busy message when WHX1 `PUT /v1/runs/{id}` exhausts `busy_wait_seconds` on HTTP `429` instead of claiming the extraction service is unavailable.
+
+### Upgrade
+- Action required: none.
+- Rollback: compatible rollback to `6.12.8`.
+
 ## [6.12.8] - 2026-12-06
 
 ### Fixed

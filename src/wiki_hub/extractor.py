@@ -55,6 +55,7 @@ WALL_SECONDS = MAX_EXTRACTION_SECONDS + 15
 MEMORY = "Source extraction exceeded the extraction service memory limit; the original is retained and was not retried."
 STOPPED = "Source extraction stopped unexpectedly; the original is retained and was not retried."
 UNAVAILABLE = "The extraction service is unavailable; the original is retained and was not retried."
+BUSY = "The extraction service remained busy; the original is retained and was not retried."
 INVALID = "The extraction service returned an invalid result; nothing was accepted."
 PENDING = "Extraction cleanup is pending; purge waits until the extraction service confirms erasure."
 TIME = "The shared source extraction time budget was exceeded."
@@ -232,7 +233,7 @@ class ExtractionClient:
                             attempted = False
                             remaining = deadline - time.monotonic()
                             if remaining <= 0:
-                                raise ExtractionError(UNAVAILABLE)
+                                raise ExtractionError(BUSY)
                             await asyncio.sleep(min(delay, remaining))
                             delay = min(delay * 2.0, 2.0)
                             continue

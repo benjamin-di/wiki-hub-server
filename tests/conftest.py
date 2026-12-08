@@ -1,6 +1,10 @@
+import importlib.util
 import os
 import subprocess
+import sys
 from dataclasses import replace
+from pathlib import Path
+from types import ModuleType
 from urllib.parse import quote
 
 import pytest
@@ -147,21 +151,49 @@ def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo[object]):
         item._browser_diag_failed = True  # type: ignore[attr-defined]
 
 
+def load_browser_diagnostics() -> ModuleType | None:
+    """Load the shared fleet browser_diagnostics helper from $FLEET_TOOLS or a local ci checkout."""
+    candidates: list[Path] = []
+    fleet_tools = os.environ.get("FLEET_TOOLS", "").strip()
+    if fleet_tools:
+        candidates.append(Path(fleet_tools) / "browser_diagnostics.py")
+    repo_root = Path(__file__).resolve().parents[1]
+    candidates.append(repo_root.parent / "ci" / "resources" / "fleet" / "browser_diagnostics.py")
+    for candidate in candidates:
+        if candidate.is_file():
+            module_name = "fleet_browser_diagnostics"
+            existing = sys.modules.get(module_name)
+            if existing is not None and getattr(existing, "__file__", None) == str(candidate):
+                return existing
+            spec = importlib.util.spec_from_file_location(module_name, candidate)
+            if spec is not None and spec.loader is not None:
+                module = importlib.util.module_from_spec(spec)
+                sys.modules[module_name] = module
+                spec.loader.exec_module(module)
+                return module
+    return None
+
+
 @pytest.fixture(autouse=True)
 def _browser_failure_diagnostics(request: pytest.FixtureRequest):
     if not os.environ.get("WIKI_TEST_BROWSER"):
         yield
         return
-    try:
-        from browser_diagnostics import BrowserDiagnosticsRecorder, install_playwright_hooks
-    except ImportError:
+    diag_mod = load_browser_diagnostics()
+    if diag_mod is None:
         yield
         return
-    recorder = BrowserDiagnosticsRecorder(request.node.nodeid)
-    with install_playwright_hooks(recorder):
+    recorder = diag_mod.BrowserDiagnosticsRecorder(
+        request.node.nodeid,
+        full_trace_env="WIKI_BROWSER_FULL_TRACE",
+        diagnostics_dir_env="WIKI_BROWSER_DIAGNOSTICS_DIR",
+    )
+    with diag_mod.install_playwright_hooks(recorder):
         yield
     if getattr(request.node, "_browser_diag_failed", False) and recorder.has_activity and not recorder.flushed:
         recorder.flush()
+    elif not recorder.flushed:
+        recorder.stop_traces_without_saving()
 
 
 class LocalForgejo:

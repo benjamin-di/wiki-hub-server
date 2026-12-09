@@ -2,6 +2,17 @@
 
 All notable changes are recorded here. This project follows Semantic Versioning.
 
+## [6.12.12] - 2026-12-09
+
+### Fixed
+
+- `make check-browser` runs the browser-diagnostics test only when it is present, so the public package's browser checks run again instead of collecting nothing.
+
+### Upgrade
+
+- Action required: none.
+- Rollback: compatible rollback to `6.12.11`.
+
 ## [6.12.11] - 2026-12-09
 
 ### Fixed

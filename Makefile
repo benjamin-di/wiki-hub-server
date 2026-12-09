@@ -17,7 +17,7 @@ BROWSER_TESTS = \
 	tests/test_web_label_controls.py \
 	tests/test_aliases_browser.py::test_preferred_name_editor_sends_version_and_requires_review_after_conflict \
 	tests/test_creation_attempts.py::test_creation_retirement_dialog_cancel_focus_and_pending_cleanup \
-	tests/test_browser_diagnostics.py
+	$(wildcard tests/test_browser_diagnostics.py)
 check-tests:
 	uv run --locked pytest $(TEST_XDIST) --dist worksteal --durations=30 --junitxml="$(JUNIT_XML)"
 check-diff:

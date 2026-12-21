@@ -29,6 +29,8 @@ preserves originals and shows the job's outcome. Optional examples stay in Help.
 - [Model worker](docs/ingest-runner.md): bring a compatible model endpoint or use
   an existing trusted sandbox.
 - [Operations](docs/operations.md): consistent backup, populated restore and upgrades.
+- [Document reader](docs/reader.md): optional internal service that reads photographed
+  receipts and statements verbatim with a model.
 - [Security](SECURITY.md) and [contributing](CONTRIBUTING.md).
 
 The bundled worker returns source-backed file edits without executing model
@@ -272,6 +274,10 @@ internal key endpoint; token issuer and audience checks still use the public URL
 `WIKI_STATE_DIR` and `WIKI_WORKSPACE_DIR` contain persistent state and working copies.
 Run one application worker. Ingests are serialized per wiki.
 Source parsing requires a separately capped [extraction service](docs/extraction-service.md).
+The optional [document reader](docs/reader.md) (`wiki-reader`) takes `WIKI_READER_EXTRACTION_URL`,
+`WIKI_READER_MODEL_BASE_URL`, `WIKI_READER_MODEL` (required), `WIKI_READER_MODEL_KEY_FILE`
+(optional API key file), `WIKI_READER_TOKENS_FILE` (caller tokens),
+`WIKI_READER_MAX_INFLIGHT` (default `2`) and `WIKI_READER_PORT` (default `8300`).
 
 `/health` reports process availability; it does not prove provider access or model
 quality. After deployment, check login, Git/LFS, a real ingest, source-backed retrieval,

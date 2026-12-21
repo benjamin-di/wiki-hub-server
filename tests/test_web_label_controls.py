@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from importlib.resources import files
 from urllib.parse import urlsplit
 
@@ -66,6 +67,7 @@ def test_inline_rename_uses_patch_stored_title_and_explicit_heading_choice(label
     page.goto(public + "/wikis/starter")
     expect(page.locator("#wiki-label")).to_have_text("Handbook [starter]")
     page.get_by_text("Rename wiki", exact=True).click()
+    expect(page.locator("#rename-editor")).to_contain_text("permanent wiki ID and folder path stay starter")
     page.get_by_label("Title", exact=True).fill("New handbook")
     page.get_by_label("Also update the wiki/index.md heading", exact=False).uncheck()
     page.get_by_role("button", name="Save title").click()
@@ -84,6 +86,7 @@ def test_rename_conflict_or_lost_reply_requires_review_without_resubmission(labe
     replies["/ui/api/wikis/starter"] = (status, {"error": "The title changed; reload."})
     page.goto(public + "/wikis/starter")
     page.get_by_text("Rename wiki", exact=True).click()
+    expect(page.locator("#rename-editor")).to_contain_text("permanent wiki ID and folder path stay starter")
     page.get_by_label("Title", exact=True).fill("New handbook")
     page.get_by_role("button", name="Save title").click()
     expect(page.get_by_role("link", name="Reload current title")).to_be_visible()
@@ -95,6 +98,8 @@ def test_filter_and_optional_collision_variant_work_with_title_based_slug(label_
     page, public, calls, replies = label_ui
     page.goto(public + "/")
     expect(page.locator(".wiki-card:visible")).to_have_count(2)
+    expect(page.locator(".wiki-card").first.locator(".wiki-info p")).not_to_contain_text("starter ·")
+    expect(page.locator(".wiki-card").nth(1).locator(".wiki-info p")).not_to_contain_text("shared ·")
     page.get_by_label("Show", exact=True).select_option("owned")
     expect(page.locator(".wiki-card:visible .wiki-title")).to_have_text("Handbook [starter]")
     page.get_by_label("Show", exact=True).select_option("shared")
@@ -104,8 +109,26 @@ def test_filter_and_optional_collision_variant_work_with_title_based_slug(label_
     expect(page.locator(".wiki-card:visible")).to_have_count(1)
     page.get_by_role("button", name="Create wiki").click()
     page.get_by_label("Wiki title", exact=True).fill("Team café handbook")
-    expect(page.locator("#wiki-slug")).to_have_value("team-cafe-handbook")
+    generated = page.locator("#wiki-slug").input_value()
+    assert re.fullmatch(r"team-cafe-handbook-[0-9a-f]{8}", generated), generated
+    suffix = generated.rsplit("-", 1)[-1]
+    page.get_by_label("Wiki title", exact=True).fill("Team café guide")
+    expect(page.locator("#wiki-slug")).to_have_value(f"team-cafe-guide-{suffix}")
     expect(page.locator("#slug-suggestion")).to_be_hidden()
+    # Confirmed 409 on generated ID allows explicit new generated ID without auto-resubmitting.
+    replies["/ui/api/wikis"] = (409, {"error": "Taken", "suggested_slug": "team-cafe-guide-alex"})
+    page.get_by_role("button", name="Create wiki", exact=True).click()
+    expect(page.get_by_role("button", name="Generate a new ID", exact=True)).to_be_visible()
+    expect(page.locator("#slug-suggestion")).to_be_hidden()
+    expect(page.locator("#wiki-slug")).to_have_value(f"team-cafe-guide-{suffix}")
+    page.get_by_role("button", name="Generate a new ID", exact=True).click()
+    regenerated = page.locator("#wiki-slug").input_value()
+    assert re.fullmatch(r"team-cafe-guide-[0-9a-f]{8}", regenerated), regenerated
+    assert regenerated != f"team-cafe-guide-{suffix}"
+    expect(page.get_by_role("button", name="Generate a new ID", exact=True)).to_be_hidden()
+    assert len([call for call in calls if call[0] == "POST"]) == 1
+    # Explicit custom collision keeps #slug-suggestion and never auto-resubmits.
+    page.get_by_label("Permanent wiki ID", exact=True).fill("team-cafe-handbook")
     replies["/ui/api/wikis"] = (409, {"error": "Taken", "suggested_slug": "team-cafe-handbook-alex"})
     page.get_by_role("button", name="Create wiki", exact=True).click()
     expect(page.get_by_role("button", name="Use team-cafe-handbook-alex")).to_be_visible()
@@ -113,7 +136,7 @@ def test_filter_and_optional_collision_variant_work_with_title_based_slug(label_
     page.get_by_role("button", name="Use team-cafe-handbook-alex").click()
     expect(page.locator("#wiki-slug")).to_have_value("team-cafe-handbook-alex")
     expect(page.locator("#slug-suggestion")).to_be_hidden()
-    assert len([call for call in calls if call[0] == "POST"]) == 1
+    assert len([call for call in calls if call[0] == "POST"]) == 2
 
 
 def test_source_refresh_uses_owner_object_for_ownership_and_role(label_ui):

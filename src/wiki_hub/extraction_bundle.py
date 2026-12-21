@@ -1,12 +1,13 @@
 """One complete source bundle and its shared extraction budget."""
 
 import hashlib
+import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar
 
-from . import extraction
+from . import document_pages, extraction
 from .gitstore import ContentError
 from .visuals import MAX_IMAGES, VisualSources
 
@@ -56,7 +57,38 @@ class IngestExtraction:
     kind: ClassVar[str] = "ingest"
 
 
-ExtractionRequest = PreviewExtraction | IngestExtraction
+@dataclass(frozen=True)
+class PagesExtraction:
+    """Is one file a photographed document, and its upright page JPEGs (see document_pages)."""
+
+    work: Path
+    filename: str
+    kind: ClassVar[str] = "pages"
+    identifier: ClassVar[None] = None
+
+    @property
+    def parts(self):
+        return (self.filename,)
+
+
+@dataclass(frozen=True, eq=False)
+class CleanExtraction:
+    """The clean PDF of one photographed document from its reading's page sizes and corners."""
+
+    work: Path
+    filename: str
+    reading: dict
+    kind: ClassVar[str] = "clean"
+    identifier: ClassVar[None] = None
+
+    @property
+    def parts(self):
+        return (self.filename,)
+
+
+ExtractionRequest = PreviewExtraction | IngestExtraction | PagesExtraction | CleanExtraction
+PAGE_KINDS = {"pages", "clean"}
+MAX_READING_BYTES = 64 * 1024
 
 
 @dataclass(frozen=True)
@@ -66,6 +98,8 @@ class Extraction:
 
 
 def parse_request(work, header):
+    if isinstance(header, dict) and header.get("kind") in PAGE_KINDS:
+        return parse_page_request(work, header)
     if (not isinstance(header, dict) or not {"kind", "identifier", "parts"} <= set(header)
             or set(header) - {"kind", "identifier", "parts", "allow_unsupported"}):
         raise ContentError("Invalid extraction request.")
@@ -92,10 +126,26 @@ def parse_request(work, header):
     return IngestExtraction(work, identifier, tuple(parts), allow_unsupported=allow_unsupported)
 
 
+def parse_page_request(work, header):
+    keys = {"kind", "identifier", "parts"} | ({"reading"} if header["kind"] == "clean" else set())
+    parts = header.get("parts")
+    if set(header) != keys or header["identifier"] is not None or not isinstance(parts, list) or len(parts) != 1:
+        raise ContentError("Invalid extraction request.")
+    filename = source_name(parts[0])
+    if header["kind"] == "pages":
+        return PagesExtraction(work, filename)
+    reading = document_pages.clean_reading(header["reading"])
+    if reading is None or len(json.dumps(reading, ensure_ascii=True)) > MAX_READING_BYTES:
+        raise ContentError("Invalid extraction request.")
+    return CleanExtraction(work, filename, reading)
+
+
 def request_header(request):
     header = {"kind": request.kind, "identifier": request.identifier, "parts": list(request.parts)}
     if getattr(request, "allow_unsupported", False):
         header["allow_unsupported"] = True
+    if request.kind == "clean":
+        header["reading"] = request.reading
     return header
 
 
@@ -133,7 +183,42 @@ def derived_file(identifier, name):
     return bool(match and int(match.group(1) or match.group(2)) <= MAX_IMAGES)
 
 
+def request_output(request, name):
+    """Whether a derived file may be returned for this request."""
+    if not isinstance(name, str):
+        return False
+    if request.kind == "pages":
+        match = re.fullmatch(r"pages/([1-9][0-9]*)\.jpg", name)
+        return bool(match and int(match.group(1)) <= document_pages.MAX_PAGES)
+    if request.kind == "clean":
+        return name == "clean.pdf"
+    return derived_file(request.identifier, name)
+
+
+def page_bundle(request):
+    """The `pages` and `clean` kinds: decoding happens here, inside the sandboxed child."""
+    accounting = [{**entry, "status": "extracted", "reason": "Content extracted."}
+                  for entry in initial_accounting(request)]
+    data = (request.work / request.filename).read_bytes()
+    try:
+        if request.kind == "pages":
+            meta, jpegs = document_pages.page_jpegs(data)
+            if jpegs:
+                (request.work / "pages").mkdir()
+            for number, jpeg in enumerate(jpegs, 1):
+                (request.work / "pages" / f"{number}.jpg").write_bytes(jpeg)
+        else:
+            (request.work / "clean.pdf").write_bytes(document_pages.clean_pdf(data, request.reading))
+            meta = {"pages": len(request.reading["pages"])}
+    except ContentError as exc:
+        exc.accounting = failed_accounting(accounting, str(exc))
+        raise
+    return Extraction((json.dumps(meta, ensure_ascii=True),), tuple(accounting))
+
+
 def extract_bundle(request):
+    if request.kind in PAGE_KINDS:
+        return page_bundle(request)
     budget = extraction.ExtractionBudget()
     if request.kind == "ingest":
         (request.work / "reference").mkdir(exist_ok=True)

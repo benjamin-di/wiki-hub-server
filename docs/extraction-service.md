@@ -17,6 +17,9 @@ extractor process from the same application image.
   [Compose example](../examples/compose.yml) sets 768 MiB RAM, no swap, 128
   PIDs, 512 MiB `/scratch`).
 
+The service also answers the [document reader](reader.md)'s `pages` and
+`clean` kinds, which decode photographed documents here, never in the reader.
+
 If an uncertain source transfer leaves a job showing
 `Extraction cleanup is pending`, restore the same extractor service so it can
 erase scratch and acknowledge the run ID; cancellation and purge wait for that

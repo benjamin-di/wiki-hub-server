@@ -4,6 +4,23 @@ Wiki Hub serves its browser UI at `WIKI_PUBLIC_URL`, backed by the same control
 plane and current grants as CLI, API, and MCP. Browser cookies authorize only
 `/ui/api/*` (with Origin and CSRF checks), never `/api/*` or `/mcp`.
 
+## Naming a wiki
+
+Choose **Create wiki**, enter a title and optionally describe its purpose.
+Two people can both use “Travel”. When someone shares a wiki with you, the list
+shows who owns it.
+
+Wiki Hub generates a permanent ID such as `travel-a83f91cd` for links and sync
+folders. To choose your own ID, open **Advanced** before creating the wiki.
+IDs and aliases must be unique across the entire Hub. A Manager can set an
+optional alias in Settings. Changing the title or alias leaves the ID and folder
+paths intact. Old aliases continue to work under current permissions. Deleting
+a wiki permanently reserves its ID and aliases.
+
+If the browser cannot confirm creation, check **My wikis** for a ready or
+unfinished wiki and **Creation attempts** for interrupted setup before starting
+again. A new request with a different ID can create a second wiki.
+
 ## Enable browser sign-in
 
 Run the initializer and identity helper:
@@ -53,7 +70,7 @@ web sign-ins plus exact-subject entry.
 | Viewer | `read` | Read pages, sources, and history |
 | Contributor | `contribute` | Also submit sources (auto-saved on acceptance) |
 | Editor | `write` | Also edit via Git/desktop/drive and roll back |
-| Manager | `admin` | Also manage wiki access, settings, archive, and short name |
+| Manager | `admin` | Also manage wiki access, settings, archive, and optional alias |
 
 - **Pending backend updates:** Failed Forgejo/drive projections stay visibly
   pending and block API access; use **Retry update** after recovery. Status

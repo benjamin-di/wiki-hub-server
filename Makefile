@@ -7,11 +7,12 @@ check: bootstrap
 	$(MAKE) check-lint
 	$(MAKE) check-tests
 	$(MAKE) check-diff
+LINT_SCRIPTS = scripts/surface.py
+TEST_XDIST ?= -n auto --maxprocesses=4
+-include scripts/ci-local.mk
 check-lint:
 	uv run --locked python scripts/surface.py check
-	uv run --locked ruff check src tests examples scripts/ci-check.py scripts/surface.py
-# Eight-vCPU CI guests run eight parallel xdist workers.
-TEST_XDIST = $(if $(and $(filter true,$(FLEET_JENKINS)),$(filter ci-build-%,$(NODE_NAME))),-n 8 --maxprocesses=8,-n auto --maxprocesses=4)
+	uv run --locked ruff check src tests examples $(LINT_SCRIPTS)
 BROWSER_TESTS = \
 	tests/test_web_browser.py \
 	tests/test_web_label_controls.py \

@@ -27,18 +27,19 @@ from starlette.requests import ClientDisconnect
 from starlette.responses import JSONResponse, StreamingResponse
 from starlette.routing import Route
 
+from .document_pages import NO_CLEAN_COPY, NoCleanCopyError
 from .extraction import MAX_EXTRACTION_SECONDS, MAX_IMAGE_BYTES, MAX_TEXT, ExtractionError, UnsupportedFormatError
 from .extraction_bundle import (
     MAX_EXTRACTION_ACCOUNTING,
     MAX_SOURCE_PARTS,
     Extraction,
-    derived_file,
     extract_bundle,
     failed_accounting,
     file_info,
     initial_accounting,
     parse_request,
     request_header,
+    request_output,
 )
 from .gitstore import ContentError
 from .visuals import MAX_IMAGES, MAX_VISUAL_BYTES
@@ -62,6 +63,10 @@ TIME = "The shared source extraction time budget was exceeded."
 INPUT = ("The originals exceed the {} MiB extraction input limit; "
          "the original is retained and was not extracted.")
 log = logging.getLogger(__name__)
+
+
+class ExtractorBusyError(ExtractionError):
+    """The extraction service stayed busy with another run for the whole busy wait."""
 
 
 async def drain(task):
@@ -233,7 +238,7 @@ class ExtractionClient:
                             attempted = False
                             remaining = deadline - time.monotonic()
                             if remaining <= 0:
-                                raise ExtractionError(BUSY)
+                                raise ExtractorBusyError(BUSY)
                             await asyncio.sleep(min(delay, remaining))
                             delay = min(delay * 2.0, 2.0)
                             continue
@@ -289,7 +294,7 @@ class ExtractionClient:
                                 metadata(texts, MAX_TEXT_BYTES, MAX_SOURCE_PARTS)
                                 files = metadata(header["files"], MAX_DERIVED_BYTES, 2 * MAX_IMAGES + 1)
                                 names = [item.get("path") for item in files]
-                                if (any(not derived_file(request.identifier, name) for name in names)
+                                if (any(not request_output(request, name) for name in names)
                                         or len(set(names)) != len(names)
                                         or any(set(item) != {"path", "bytes", "sha256"} for item in files)):
                                     raise ExtractionError(INVALID)
@@ -306,6 +311,8 @@ class ExtractionClient:
                         if failed:
                             if len(records) == 1 and records[0]["status"] == "unsupported":
                                 error = UnsupportedFormatError(header["error"])
+                            elif request.kind == "clean" and header["error"] == NO_CLEAN_COPY:
+                                error = NoCleanCopyError()
                             else:
                                 error = ExtractionError(header["error"])
                             error.accounting = records or failed_accounting(entries, str(error))
@@ -502,7 +509,7 @@ def collect(root, request, result, expected):
         name = str(path.relative_to(request.work))
         if name in request.parts:
             continue
-        if not derived_file(request.identifier, name):
+        if not request_output(request, name):
             raise ExtractionError(INVALID)
         files.append({"path": name, **file_info(path)})
         paths.append(path)
@@ -563,7 +570,8 @@ def create_app(settings=None):
 
     async def health(_request):
         return JSONResponse({"status": "healthy" if ready else "starting", "active_runs": int(current is not None),
-                             "runs": runs, "capabilities": ["extraction-v1"]}, status_code=200 if ready else 503)
+                             "runs": runs, "capabilities": ["extraction-v1", "pages-v1"]},
+                            status_code=200 if ready else 503)
 
     async def control(request):
         nonlocal current

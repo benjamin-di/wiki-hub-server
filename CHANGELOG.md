@@ -2,6 +2,66 @@
 
 All notable changes are recorded here. This project follows Semantic Versioning.
 
+## [7.0.0] - 2026-12-21
+
+### Changed
+
+- **Breaking:** Require `WIKI_READER_MODEL` when starting `wiki-reader` and remove the default path for optional `WIKI_READER_MODEL_KEY_FILE` (omit `x-api-key` when unset); configure `WIKI_READER_MODEL` (and optional `WIKI_READER_MODEL_KEY_FILE` when your model gateway requires an API key) explicitly (#133).
+
+### Upgrade
+
+- Action required: Supported starting points are `6.0.0` through `6.15.1` (including skipped `6.x` releases; `5.x` deployments must upgrade through `6.x` first). No new runtime dependencies. Before upgrading a deployment that runs `wiki-reader`, set `WIKI_READER_MODEL` explicitly and set optional `WIKI_READER_MODEL_KEY_FILE` if your model gateway requires an API key. Deployments not running `wiki-reader` require no changes.
+- Rollback: not automatic for configurations relying on removed `wiki-reader` defaults; state format is unchanged, so deployments that set `WIKI_READER_MODEL` (and optional `WIKI_READER_MODEL_KEY_FILE` when needed) explicitly can roll back to 6.15.1 without state changes.
+
+## [6.15.1] - 2026-12-14
+
+### Fixed
+
+- Support OpenCloud Desktop's authenticated post-login WebFinger instance lookup (`GET /.well-known/webfinger?resource=acct:me@<host>`) gated on human-only bearer auth, returning the `http://webfinger.opencloud/rel/server-instance` link so new desktop client logins succeed.
+
+### Upgrade
+
+- Action required: none.
+- Rollback: compatible with previous version.
+
+## [6.15.0] - 2026-12-12
+
+### Changed
+
+- Create a wiki in the browser with just a title, even if someone else already uses it. Wiki Hub generates a permanent ID with a random suffix. You can still choose a custom ID under Advanced.
+- My wikis emphasizes titles and ownership. Settings explains how optional aliases differ from permanent IDs.
+- When the browser cannot confirm creation, it directs you to check My wikis and Creation attempts before starting again.
+
+### Upgrade
+
+- Action required: none. Existing links, aliases, sync folders and API requests keep working.
+- Rollback: compatible with 6.14.0. Generated IDs are ordinary wiki IDs and require no migration.
+
+## [6.14.0] - 2026-12-10
+
+### Added
+
+- Wiki ingestion integration with the shared document reader (`WIKI_READER_URL`, `WIKI_READER_TOKEN_FILE`): candidate images and photo-only PDFs are transcribed verbatim by `wiki-reader` for their reference text, and a cropped, straightened clean PDF (`<stem>.clean.pdf`, collision-checked) is stored next to the untouched raw file in the vault.
+- Transparent fallback to the sandboxed OCR extractor whenever the reader is unconfigured, missing a token, returns `none`, is busy (`429`), rejects the token (`401`), fails, or returns an incomplete answer.
+
+### Upgrade
+
+- Action required: optional; configure `WIKI_READER_URL` and `WIKI_READER_TOKEN_FILE` to enable reader transcription and clean PDFs during wiki ingest (unset keeps existing OCR extraction).
+- Rollback: compatible rollback to `6.13.0` (stored `.clean.pdf` files are ordinary vault files and can be left in place or deleted).
+
+## [6.13.0] - 2026-12-10
+
+### Added
+
+- Shared document reader service (`wiki-reader` entrypoint, `POST /v1/read`, `POST /v1/clean`, `GET /healthz`) for verbatim vision-model transcription and clean PDF rendering of photos and photo-only PDFs.
+- Sandboxed extractor `pages` and `clean` request kinds so untrusted image/HEIC/PDF decoding and clean PDF rendering stay inside the credential-free extractor container.
+- Per-caller bearer token authentication (`WIKI_READER_TOKENS_FILE`, reloaded per request), concurrency admission cap (`WIKI_READER_MAX_INFLIGHT`), pre-parse JSON structural cap, and multi-page completeness validation.
+
+### Upgrade
+
+- Action required: none for existing `wiki-hub` or extractor deployments; operators enabling the optional `wiki-reader` service configure its model key and caller tokens file.
+- Rollback: compatible rollback to `6.12.12`.
+
 ## [6.12.12] - 2026-12-09
 
 ### Fixed
@@ -17,7 +77,7 @@ All notable changes are recorded here. This project follows Semantic Versioning.
 
 ### Fixed
 
-- The public package's test suite no longer includes the fleet-only browser-diagnostics helper test, which failed wherever the shared helper is absent.
+- The public package's test suite no longer includes the internal CI browser-diagnostics helper test, which failed wherever the shared helper is absent.
 
 ### Upgrade
 
@@ -27,7 +87,7 @@ All notable changes are recorded here. This project follows Semantic Versioning.
 ## [6.12.10] - 2026-12-09
 
 ### Fixed
-- The test suite resolves the shared browser-diagnostics helper only from `$FLEET_TOOLS` or a sibling `ci` checkout, no longer from a hard-coded home-directory path.
+- The test suite resolves the shared browser-diagnostics helper only from an external diagnostics environment variable or a sibling checkout, no longer from a hard-coded home-directory path.
 
 ### Upgrade
 - Action required: none.
@@ -529,7 +589,7 @@ All notable changes are recorded here. This project follows Semantic Versioning.
 
 ### Changed
 
-- Re-enable `mainCandidate: true` digest promotion in `.github/jenkins/Jenkinsfile`.
+- Re-enable automated CI image digest promotion.
 
 ### Fixed
 
@@ -544,7 +604,7 @@ All notable changes are recorded here. This project follows Semantic Versioning.
 
 ### Changed
 
-- Temporarily roll back `mainCandidate: true` in `.github/jenkins/Jenkinsfile` pending a CI artifact-fetch limit fix.
+- Temporarily roll back automated CI image digest promotion pending a CI artifact-fetch limit fix.
 - Document bounded workspace retention settings in `docs/operations.md`.
 
 ### Fixed

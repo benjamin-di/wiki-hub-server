@@ -12,17 +12,17 @@
 </div>
 <div id="message" class="status" role="status"></div>
 <section class="panel">
-  <h2>Preferred short name</h2>
-  <p class="muted">Stable storage identifier: <code>{{ wiki.slug }}</code>. Git, Drive and Inbox paths keep this identifier. Previous short names stay reserved and continue to address this wiki under current access.</p>
+  <h2>Optional alias</h2>
+  <p class="muted">Permanent wiki ID: <code>{{ wiki.slug }}</code>. Git, Drive, and Inbox paths keep this identifier. Aliases are global across Wiki Hub and permanently reserved once claimed—previous aliases stay reserved and continue to address this wiki under current access.</p>
   {% if wiki.status == 'ready' %}
   <form id="short-name-form" class="manage-form" data-wiki="{{ wiki.slug }}" data-expected-name="{{ wiki.short_name }}" data-name-version="{{ wiki.name_version }}">
-    <label for="short-name">Short name</label>
+    <label for="short-name">Alias</label>
     <input id="short-name" name="short_name" value="{{ wiki.short_name }}" pattern="[a-z][a-z0-9-]{0,62}" maxlength="63" required>
-    <button class="button primary" type="submit">Save short name</button>
+    <button class="button primary" type="submit">Save alias</button>
     <p id="short-name-error" class="status" role="status"></p>
   </form>
   {% else %}
-  <p>Current short name: <code>{{ wiki.short_name }}</code>. Changes require a ready wiki.</p>
+  <p>Current alias: <code>{{ wiki.short_name }}</code>. Changes require a ready wiki.</p>
   {% endif %}
 </section>
 <section class="panel">

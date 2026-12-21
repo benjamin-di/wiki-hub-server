@@ -57,6 +57,7 @@ from .extraction_bundle import (
     MAX_EXTRACTION_ACCOUNTING,
     MAX_SOURCE_NAME_BYTES,
     MAX_SOURCE_PARTS,
+    Extraction,
     IngestExtraction,
     PreviewExtraction,
     source_name,
@@ -90,6 +91,7 @@ from .gitstore import (
     validate_slug,
 )
 from .lifecycle import TRASH_STATES, Denied, Lifecycle, safe_children, safe_remove
+from .reader_client import ReaderClient, sibling_clean_pdf_path
 from .references import backfill_reference, reference_inventory, source_manifest
 from .refile import raw_path
 from .search import Query, SearchIndex, lines, searchable, summary
@@ -266,13 +268,18 @@ class InvalidUploadLink(ContentError):
 
 
 class Service(Lifecycle):
-    def __init__(self, settings, forgejo=None, git=None, runner=None, *, extractor=None):
+    def __init__(self, settings, forgejo=None, git=None, runner=None, *, extractor=None, reader_client=None):
         self.settings = settings
         self.state = State(settings.state_dir)
         self.forgejo = forgejo or Forgejo(settings)
         self.git = git or GitStore(settings, self.forgejo)
         self.runner = runner or self.run_model
         self.extractor = extractor if extractor is not None else ExtractionClient(settings.extraction_url)
+        self.reader_client = (
+            reader_client
+            if reader_client is not None
+            else (ReaderClient(settings.reader_url, settings.reader_token_file) if settings.reader_url else None)
+        )
         self.locks = {}
         self.write_locks = {}
         # Wikis whose edit publication found the write lock held; a backfill yields to them.
@@ -1664,6 +1671,50 @@ class Service(Lifecycle):
             raise ContentError("Upload the original file. This source is a Git LFS pointer.")
         return filename, data
 
+    async def _extract_ingest_sources(self, work, job_id, parts, *, allow_unsupported=False):
+        reader_texts = {}
+        reader_accounting = {}
+        clean_pdfs = {}
+        if self.reader_client is not None:
+            for part in parts:
+                data = await self._thread((work / part).read_bytes)
+                filename = part.split("-", 1)[1] if "-" in part else Path(part).name
+                outcome = await self.reader_client.read_document(data, filename)
+                if outcome is not None:
+                    reader_texts[part] = outcome.markdown
+                    reader_accounting[part] = {
+                        "source": part,
+                        "sha256": hashlib.sha256(data).hexdigest(),
+                        "bytes": len(data),
+                        "extractor": "wiki-reader",
+                    }
+                    if outcome.clean_pdf is not None:
+                        clean_pdfs[part] = outcome.clean_pdf
+        remaining = tuple(part for part in parts if part not in reader_texts)
+        fallback_texts = {}
+        fallback_accounting = ()
+        if remaining:
+            fallback = await self.extract_sources(
+                IngestExtraction(work, job_id, remaining, allow_unsupported=allow_unsupported), job_id
+            )
+            fallback_texts = dict(zip(remaining, fallback.texts, strict=True))
+            fallback_accounting = fallback.accounting
+        texts = tuple(reader_texts[part] if part in reader_texts else fallback_texts[part] for part in parts)
+        fallback_by_source = {entry.get("source"): entry for entry in fallback_accounting if isinstance(entry, dict)}
+        accounting = []
+        seen_sources = set()
+        for part in parts:
+            if part in reader_accounting:
+                accounting.append(reader_accounting[part])
+                seen_sources.add(part)
+            elif part in fallback_by_source:
+                accounting.append(fallback_by_source[part])
+                seen_sources.add(part)
+        for entry in fallback_accounting:
+            if not isinstance(entry, dict) or entry.get("source") not in seen_sources:
+                accounting.append(entry)
+        return Extraction(texts=texts, accounting=tuple(accounting)), clean_pdfs
+
     async def extract_sources(self, request, job_id=None):
         async with self.extraction_slot:
             if job_id:
@@ -2227,7 +2278,7 @@ class Service(Lifecycle):
         return filing_sent
 
     def file_ingest(self, work, tree, job, placement, parts, texts, sources, worker_filing, requested, *,
-                    unsupported_parts=(), accounting=()):
+                    unsupported_parts=(), accounting=(), clean_pdfs=None):
         raw_prefix = f"raw/{job['id']}/"
         drive_bundle = json.loads(job["drive_bundle"]) if job.get("drive_bundle") else None
         children = {path: path.split("-", 1)[1] for path in parts}
@@ -2336,7 +2387,28 @@ class Service(Lifecycle):
         self.state.record_filing(job["id"], final, note)
         if unextracted:
             self.state.record_extraction_outcome(job["id"], "partial", unextracted)
-        return moves.values()
+        filed = list(moves.values())
+        if clean_pdfs:
+            occupied_keys = set(tree.occupied)
+            for path in filed:
+                occupied_keys.add(windows_key(path))
+                for ancestor in Path(path).parents:
+                    anc = ancestor.as_posix()
+                    if anc.startswith("raw/"):
+                        occupied_keys.add(windows_key(anc))
+            for part, pdf_bytes in clean_pdfs.items():
+                final_raw = moves.get(part)
+                if not final_raw or not pdf_bytes:
+                    continue
+                try:
+                    clean_path = sibling_clean_pdf_path(final_raw, occupied_keys)
+                except ContentError as exc:
+                    log.warning("Skipping optional clean PDF for %s: %s", final_raw, exc)
+                    continue
+                (work / clean_path).parent.mkdir(parents=True, exist_ok=True)
+                (work / clean_path).write_bytes(pdf_bytes)
+                filed.append(clean_path)
+        return filed
 
     def _validate_working_citations(self, work, base, job_id, preserved, *, require_evidence=False):
         from .citations import validate_edits
@@ -2432,8 +2504,8 @@ class Service(Lifecycle):
                         parts.append(raw)
                     job["provisional_parts"] = list(parts)
                     allow_unsupported = (job.get("on_unsupported") or "fail") == "archive"
-                    result = await self.extract_sources(
-                        IngestExtraction(work, job_id, tuple(parts), allow_unsupported=allow_unsupported), job_id
+                    result, clean_pdfs = await self._extract_ingest_sources(
+                        work, job_id, tuple(parts), allow_unsupported=allow_unsupported
                     )
                     if job["drive_origin"]:
                         self.state.drive_drop_phase(job_id, "filing")
@@ -2557,6 +2629,7 @@ class Service(Lifecycle):
                                 self.file_ingest, work, tree, job, placement, parts, result.texts,
                                 sources, worker_filing, filing_sent,
                                 unsupported_parts=unsupported_parts, accounting=result.accounting,
+                                clean_pdfs=clean_pdfs,
                             )
                         )
                         created = [*filed, *(path for path, digest in preserved.items() if digest is not None and

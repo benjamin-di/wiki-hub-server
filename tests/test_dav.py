@@ -92,6 +92,58 @@ async def test_webfinger_status_capabilities_and_single_space(settings, service)
         assert wf_body["properties"]["http://opencloud.eu/ns/oidc/client_id"] == "OpenCloudDesktop"
         assert wf_body["properties"]["http://opencloud.eu/ns/oidc/scopes"] == ["openid", "offline_access"]
 
+        acct_resource = f"acct:me@{dav_settings.public_url.split('://', 1)[1].split('/', 1)[0]}"
+        assert (
+            await client.get("/.well-known/webfinger", params={"resource": acct_resource})
+        ).status_code == 401
+        agent = await service.add_agent("owner", "webfinger-bot")
+        assert (
+            await client.get(
+                "/.well-known/webfinger",
+                params={"resource": acct_resource},
+                headers={"Authorization": f"Bearer {agent['credential']}"},
+            )
+        ).status_code == 403
+        assert (
+            await client.get(
+                "/.well-known/webfinger",
+                params={"resource": "acct:me@other.example"},
+                headers=owner,
+            )
+        ).status_code == 404
+        wf_inst = await client.get(
+            "/.well-known/webfinger",
+            params={"resource": acct_resource},
+            headers=owner,
+        )
+        assert wf_inst.status_code == 200
+        assert "application/json" in wf_inst.headers["content-type"]
+        wf_inst_body = wf_inst.json()
+        assert wf_inst_body["subject"] == acct_resource
+        instance_links = [
+            link for link in wf_inst_body["links"]
+            if link["rel"] == "http://webfinger.opencloud/rel/server-instance"
+        ]
+        assert len(instance_links) == 1
+        assert instance_links[0]["href"] == dav_settings.public_url.rstrip("/")
+        wf_inst_rel = await client.get(
+            "/.well-known/webfinger",
+            params={
+                "resource": acct_resource,
+                "rel": "http://webfinger.opencloud/rel/server-instance",
+            },
+            headers=owner,
+        )
+        assert wf_inst_rel.status_code == 200
+        assert wf_inst_rel.json()["links"] == instance_links
+        assert (
+            await client.get(
+                "/.well-known/webfinger",
+                params={"resource": acct_resource, "rel": "http://example.invalid/rel/other"},
+                headers=owner,
+            )
+        ).status_code == 404
+
         status = await client.get("/status.php")
         assert status.status_code == 200
         assert status.json()["installed"] is True

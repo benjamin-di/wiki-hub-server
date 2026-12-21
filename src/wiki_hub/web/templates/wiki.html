@@ -23,7 +23,7 @@
     <label for="rename-title">Title</label>
     <input id="rename-title" maxlength="200" required value="{{ wiki.title }}">
     <label class="checkbox rename-index"><input id="rename-index" type="checkbox" {% if update_index_default %}checked{% endif %}> Also update the wiki/index.md heading when it matches the old title</label>
-    <p class="help">The heading update publishes a normal content commit attributed to you and requires write access. Clear the checkbox to change only the title. The short name and folder path stay {{ wiki.slug }}.</p>
+    <p class="help">The heading update publishes a normal content commit attributed to you and requires write access. Clear the checkbox to change only the title. The permanent wiki ID and folder path stay {{ wiki.slug }}.</p>
     <div id="rename-error" class="status" role="alert"></div>
     <div class="dialog-actions">
       <button type="button" class="button" id="rename-cancel">Cancel</button>

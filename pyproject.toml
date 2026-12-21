@@ -1,6 +1,6 @@
 [project]
 name = "wiki-hub"
-version = "6.12.12"
+version = "7.0.0"
 description = "Git-backed knowledge collections for people and agents"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -38,6 +38,7 @@ wiki = "wiki_hub.cli:main"
 wiki-hub = "wiki_hub.server:main"
 wiki-runner = "wiki_hub.runner:main"
 wiki-extractor = "wiki_hub.extractor:main"
+wiki-reader = "wiki_hub.reader:main"
 
 [dependency-groups]
 dev = [

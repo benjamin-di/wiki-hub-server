@@ -163,7 +163,8 @@ def test_web_trash_is_separate_metadata_only_and_owner_controlled(trash_web, mon
         assert "Team handbook" in trash.text and "30 days remaining" in trash.text
         assert trash_deadline(stub.purge_at)["purge_time"] in trash.text
         assert "Restore" in trash.text and "Delete permanently…" in trash.text
-        assert "a new wiki needs a different name" in trash.text
+        assert "ID and all its aliases stay reserved" in trash.text
+        assert "reuse the title" in trash.text
         assert '/wikis/starter"' not in trash.text
         content.assert_not_called()
         assert client.get("/ui/api/wikis?trash=true").json()[0]["slug"] == "starter"

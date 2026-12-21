@@ -290,29 +290,61 @@
   $("show-archived")?.addEventListener("change", filterWikis);
   $("wiki-filter")?.addEventListener("change", filterWikis);
   if ($("wiki-search")) filterWikis();
-  let customSlug = false;
-  const fallbackSlug = "wiki-" + crypto.randomUUID().slice(0, 8);
+  let customSlug = false, createSuffix = null, createPending = false, createLocked = false;
+  function randomSlugSuffix() {
+    return crypto.randomUUID().slice(0, 8);
+  }
   function suggestedSlug() {
-    let value = $("wiki-title").value.normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
-      .toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-    if (!value) return fallbackSlug;
-    if (!/^[a-z]/.test(value)) value = "wiki-" + value;
-    return value.slice(0, 63).replace(/-$/g, "");
+    if (!createSuffix) createSuffix = randomSlugSuffix();
+    let base = $("wiki-title").value.normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+    if (!base) base = "wiki";
+    else if (!/^[a-z]/.test(base)) base = "wiki-" + base;
+    base = base.slice(0, 63 - 1 - createSuffix.length).replace(/-+$/g, "") || "wiki";
+    return base + "-" + createSuffix;
   }
   $("create-open")?.addEventListener("click", () => {
-    if (!customSlug) $("wiki-slug").value = suggestedSlug();
-    $("create-dialog").showModal(); $("wiki-title").focus();
+    if (!createPending && !createLocked) {
+      if (!customSlug) $("wiki-slug").value = suggestedSlug();
+    }
+    if (!$("create-dialog").open) $("create-dialog").showModal();
+    if (!createPending && !createLocked) $("wiki-title").focus();
+  });
+  $("create-dialog")?.addEventListener("close", () => {
+    if (!createPending && !createLocked) createSuffix = null;
   });
   $("wiki-title")?.addEventListener("input", () => {
+    if (createPending || createLocked) return;
     if (!customSlug) $("wiki-slug").value = suggestedSlug();
     $("slug-suggestion").hidden = true;
+    $("slug-regenerate").hidden = true;
   });
-  $("wiki-slug")?.addEventListener("input", () => { customSlug = true; $("slug-suggestion").hidden = true; });
+  $("wiki-slug")?.addEventListener("input", () => {
+    if (createPending || createLocked) return;
+    customSlug = true;
+    $("slug-suggestion").hidden = true;
+    $("slug-regenerate").hidden = true;
+  });
   $("wiki-slug")?.addEventListener("invalid", () => { $("create-advanced").open = true; });
   $("slug-suggestion")?.addEventListener("click", () => {
+    if (createPending || createLocked) return;
     $("wiki-slug").value = $("slug-suggestion").dataset.slug;
-    customSlug = true; $("slug-suggestion").hidden = true;
-    $("create-advanced").open = true; $("wiki-slug").focus();
+    customSlug = true;
+    $("slug-suggestion").hidden = true;
+    $("slug-regenerate").hidden = true;
+    $("create-advanced").open = true;
+    $("wiki-slug").focus();
+  });
+  $("slug-regenerate")?.addEventListener("click", () => {
+    if (createPending || createLocked) return;
+    createSuffix = randomSlugSuffix();
+    customSlug = false;
+    $("wiki-slug").value = suggestedSlug();
+    $("slug-regenerate").hidden = true;
+    $("slug-suggestion").hidden = true;
+    message("", false, "create-error");
+    $("create-advanced").open = true;
+    $("wiki-slug").focus();
   });
   $("short-name-form")?.addEventListener("submit", async event => {
     event.preventDefault();
@@ -327,7 +359,7 @@
       message(error.message, true, "short-name-error");
       const review = error.status === 409 || !error.status || error.status >= 500;
       if (review) {
-        const link = element("a", "Reload current short name", "button"); link.href = location.pathname;
+        const link = element("a", "Reload current alias", "button"); link.href = location.pathname;
         $("short-name-error").append(" ", link);
       }
       button.disabled = review;
@@ -355,27 +387,57 @@
     }
   });
   $("create-form")?.addEventListener("submit", async event => {
-    event.preventDefault(); const button = event.submitter; button.disabled = true;
+    event.preventDefault();
+    if (createPending || createLocked || stopped) return;
+    const button = event.submitter || $("create-form").querySelector('button[type="submit"]');
+    const slug = $("wiki-slug").value;
+    const fields = [$("wiki-title"), $("wiki-purpose"), $("wiki-slug")];
+    createPending = true;
+    for (const field of fields) field.readOnly = true;
+    if (button) button.disabled = true;
     $("slug-suggestion").hidden = true;
+    $("slug-regenerate").hidden = true;
+    message("", false, "create-error");
     try {
-      const value = await request("/ui/api/wikis", {slug: $("wiki-slug").value,
+      const value = await request("/ui/api/wikis", {slug,
         title: $("wiki-title").value.trim(), purpose: $("wiki-purpose").value.trim()});
+      if (stopped) return;
+      if (value?.slug !== slug || value.status !== "ready") {
+        throw new Error("Creation could not be confirmed.");
+      }
+      createLocked = true;
       location.assign("/wikis/" + encodeURIComponent(value.slug));
     } catch (error) {
       if (stopped) return;
-      message(error.message, true, "create-error");
-      if (error.status === 409) { $("create-advanced").open = true; $("wiki-slug").focus(); }
-      if (error.status === 409 && error.suggestedSlug) {
-        $("slug-suggestion").dataset.slug = error.suggestedSlug;
-        $("slug-suggestion").textContent = "Use " + error.suggestedSlug;
-        $("slug-suggestion").hidden = false;
-      }
       if (!error.status || error.status >= 500) {
-        message("Creation could not be confirmed. Open Creation attempts to inspect or retire the attempt; backend cleanup may be pending.", true, "create-error");
-        const link = element("a", "Inspect creation attempts", "button");
-        link.href = "/creation-attempts"; $("create-error").append(link);
+        createLocked = true;
+        message(
+          "Creation could not be confirmed. Check My wikis and Creation attempts before trying again.",
+          true,
+          "create-error",
+        );
+        const links = element("div", undefined, "dialog-actions");
+        const myWikis = element("a", "My wikis", "button"); myWikis.href = "/";
+        const attempts = element("a", "Creation attempts", "button"); attempts.href = "/creation-attempts";
+        links.append(myWikis, attempts);
+        $("create-error").append(links);
+        return;
       }
-      button.disabled = false;
+      message(error.message === "That short name is unavailable." ? "That wiki ID is unavailable." : error.message, true, "create-error");
+      if (error.status === 409) {
+        $("create-advanced").open = true;
+        $("wiki-slug").focus();
+        $("slug-regenerate").hidden = false;
+        if (customSlug && error.suggestedSlug) {
+          $("slug-suggestion").dataset.slug = error.suggestedSlug;
+          $("slug-suggestion").textContent = "Use " + error.suggestedSlug;
+          $("slug-suggestion").hidden = false;
+        }
+      }
+      if (button) button.disabled = false;
+    } finally {
+      createPending = false;
+      for (const field of fields) field.readOnly = createLocked;
     }
   });
 

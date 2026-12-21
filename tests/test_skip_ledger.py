@@ -10,14 +10,18 @@ from pathlib import Path
 import pytest
 
 CONFTEST = Path(__file__).with_name("conftest.py")
+CI_HELPER = Path(__file__).with_name("_ci_browser_diagnostics.py")
+
+try:
+    from _ci_browser_diagnostics import CI_CLEAN_ENV_KEYS, CI_ENV_CASES
+except ImportError:
+    CI_CLEAN_ENV_KEYS = ()
+    CI_ENV_CASES = []
 
 
 def _clean_env(**updates: str) -> dict[str, str]:
-    env = {
-        k: v
-        for k, v in os.environ.items()
-        if k not in ("FLEET_JENKINS", "ENFORCE_SKIP_LEDGER", "SOAK_XFAIL", "WIKI_TEST_BROWSER", "PYTEST_ADDOPTS")
-    }
+    excluded = {"ENFORCE_SKIP_LEDGER", "SOAK_XFAIL", "WIKI_TEST_BROWSER", "PYTEST_ADDOPTS", *CI_CLEAN_ENV_KEYS}
+    env = {k: v for k, v in os.environ.items() if k not in excluded}
     env.update(updates)
     return env
 
@@ -26,6 +30,8 @@ def _run_suite(tmp_path: Path, body: str, **env_updates: str) -> subprocess.Comp
     suite = tmp_path / "suite"
     suite.mkdir(exist_ok=True)
     shutil.copy2(CONFTEST, suite / "conftest.py")
+    if CI_HELPER.is_file():
+        shutil.copy2(CI_HELPER, suite / CI_HELPER.name)
     (suite / "test_case.py").write_text(body, encoding="utf-8")
     return subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-o", "addopts=", str(suite)],
@@ -37,7 +43,7 @@ def _run_suite(tmp_path: Path, body: str, **env_updates: str) -> subprocess.Comp
     )
 
 
-@pytest.mark.parametrize("env_key,env_val", [("ENFORCE_SKIP_LEDGER", "1"), ("FLEET_JENKINS", "true")])
+@pytest.mark.parametrize("env_key,env_val", [("ENFORCE_SKIP_LEDGER", "1"), *CI_ENV_CASES])
 def test_unlisted_skip_fails_when_enforced(tmp_path: Path, env_key: str, env_val: str) -> None:
     proc = _run_suite(
         tmp_path,
@@ -67,7 +73,7 @@ def test_browser_skip_allowed_without_browser_env_and_rejected_with_it(tmp_path:
     assert "UNLISTED SKIP" in with_browser.stdout
 
 
-@pytest.mark.parametrize("env_key,env_val", [("SOAK_XFAIL", "1"), ("FLEET_JENKINS", "true")])
+@pytest.mark.parametrize("env_key,env_val", [("SOAK_XFAIL", "1"), *CI_ENV_CASES])
 def test_soak_marker_xfails_in_ci_and_fails_locally(tmp_path: Path, env_key: str, env_val: str) -> None:
     body = (
         "import pytest\n\n"

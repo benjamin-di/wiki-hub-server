@@ -73,6 +73,8 @@ class Settings:
     forgejo_password: str = field(default="", repr=False)
     ingest_url: str = ""
     extraction_url: str = ""
+    reader_url: str = ""
+    reader_token_file: Path | None = None
     ingest_tier: str = "daily"
     upload_limit: int = 32 * 1024 * 1024
     max_pending_jobs: int = 32
@@ -160,6 +162,9 @@ class Settings:
             forgejo_password=os.environ["FORGEJO_PASSWORD"],
             ingest_url=os.environ["WIKI_INGEST_URL"].rstrip("/"),
             extraction_url=os.environ["WIKI_EXTRACTION_URL"].rstrip("/"),
+            reader_url=os.environ.get("WIKI_READER_URL", "").strip().rstrip("/"),
+            reader_token_file=(Path(os.environ["WIKI_READER_TOKEN_FILE"])
+                               if os.environ.get("WIKI_READER_TOKEN_FILE") else None),
             ingest_tier=os.environ.get("WIKI_INGEST_TIER", "daily"),
             upload_limit=int(os.environ.get("WIKI_UPLOAD_LIMIT", 32 * 1024 * 1024)),
             max_pending_jobs=int(os.environ.get("WIKI_MAX_PENDING_JOBS", 32)),

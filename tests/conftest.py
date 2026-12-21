@@ -1,9 +1,6 @@
-import importlib.util
 import os
 import subprocess
-import sys
 from dataclasses import replace
-from pathlib import Path
 from types import ModuleType
 from urllib.parse import quote
 
@@ -50,17 +47,11 @@ def allowed_skip_reasons() -> frozenset[str]:
 
 
 def skip_ledger_enforced() -> bool:
-    return (
-        os.environ.get("FLEET_JENKINS", "").lower() == "true"
-        or os.environ.get("ENFORCE_SKIP_LEDGER") == "1"
-    )
+    return ci_environment_active() or os.environ.get("ENFORCE_SKIP_LEDGER") == "1"
 
 
 def soak_xfail_enabled() -> bool:
-    return (
-        os.environ.get("FLEET_JENKINS", "").lower() == "true"
-        or os.environ.get("SOAK_XFAIL") == "1"
-    )
+    return ci_environment_active() or os.environ.get("SOAK_XFAIL") == "1"
 
 
 def extract_skip_reason(report: pytest.TestReport) -> str:
@@ -111,8 +102,8 @@ class _SkipLedgerPlugin:
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    if not config.pluginmanager.has_plugin("fleet-skip-ledger"):
-        config.pluginmanager.register(_SkipLedgerPlugin(config), name="fleet-skip-ledger")
+    if not config.pluginmanager.has_plugin("skip-ledger"):
+        config.pluginmanager.register(_SkipLedgerPlugin(config), name="skip-ledger")
 
 
 # Schedule slowest modules first so pytest-xdist worksteal avoids a tail straggler.
@@ -151,27 +142,14 @@ def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo[object]):
         item._browser_diag_failed = True  # type: ignore[attr-defined]
 
 
-def load_browser_diagnostics() -> ModuleType | None:
-    """Load the shared fleet browser_diagnostics helper from $FLEET_TOOLS or a local ci checkout."""
-    candidates: list[Path] = []
-    fleet_tools = os.environ.get("FLEET_TOOLS", "").strip()
-    if fleet_tools:
-        candidates.append(Path(fleet_tools) / "browser_diagnostics.py")
-    repo_root = Path(__file__).resolve().parents[1]
-    candidates.append(repo_root.parent / "ci" / "resources" / "fleet" / "browser_diagnostics.py")
-    for candidate in candidates:
-        if candidate.is_file():
-            module_name = "fleet_browser_diagnostics"
-            existing = sys.modules.get(module_name)
-            if existing is not None and getattr(existing, "__file__", None) == str(candidate):
-                return existing
-            spec = importlib.util.spec_from_file_location(module_name, candidate)
-            if spec is not None and spec.loader is not None:
-                module = importlib.util.module_from_spec(spec)
-                sys.modules[module_name] = module
-                spec.loader.exec_module(module)
-                return module
-    return None
+try:
+    from _ci_browser_diagnostics import ci_environment_active, load_browser_diagnostics
+except ImportError:
+    def ci_environment_active() -> bool:
+        return False
+
+    def load_browser_diagnostics() -> ModuleType | None:
+        return None
 
 
 @pytest.fixture(autouse=True)

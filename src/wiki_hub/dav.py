@@ -39,6 +39,7 @@ log = logging.getLogger(__name__)
 
 DAV_PREFIX = "/dav/spaces/wikis"
 WEBFINGER_REL = "http://openid.net/specs/connect/1.0/issuer"
+WEBFINGER_INSTANCE_REL = "http://webfinger.opencloud/rel/server-instance"
 SPACE_ID = "wikis"
 SPACE_NAME = "Wikis"
 WRITER_ROLES = {"write", "admin"}
@@ -246,6 +247,14 @@ def _normalize_origin(url: str) -> tuple[str, str, int | None, str]:
         port = None
     path = parsed.path.rstrip("/")
     return scheme, host, port, path
+
+
+def _is_acct_me_resource(resource: str, public_url: str) -> bool:
+    if not resource.lower().startswith("acct:"):
+        return False
+    local, sep, host = resource[5:].partition("@")
+    expected_host = (urlsplit(public_url).hostname or "").lower()
+    return sep == "@" and local.lower() == "me" and bool(expected_host) and host.lower() == expected_host
 
 
 def _validate_dav_path(rel_path: str, *, directory: bool = False) -> str:
@@ -797,6 +806,24 @@ class WikiDav:
     async def webfinger(self, request: Request) -> Response:
         resource = request.query_params.get("resource", "")
         rel = request.query_params.get("rel", "")
+        if resource and _is_acct_me_resource(resource, self.settings.public_url):
+            _, _, error = await self._require_human_json(request)
+            if error is not None:
+                return error
+            links = [
+                {"rel": WEBFINGER_REL, "href": self.settings.oidc_issuer},
+                {
+                    "rel": WEBFINGER_INSTANCE_REL,
+                    "href": self.settings.public_url.rstrip("/"),
+                    "titles": {"en": "Wiki Hub"},
+                },
+            ]
+            if rel:
+                links = [link for link in links if link["rel"] == rel]
+                if not links:
+                    return JSONResponse({"error": "Unsupported WebFinger relation."}, status_code=404)
+            payload = {"subject": resource, "links": links}
+            return JSONResponse(payload, media_type="application/json", headers={"Cache-Control": "no-store"})
         if not resource or _normalize_origin(resource) != _normalize_origin(self.settings.public_url):
             return JSONResponse({"error": "Unknown WebFinger resource."}, status_code=404)
         if rel and rel != WEBFINGER_REL:

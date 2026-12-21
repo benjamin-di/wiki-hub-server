@@ -30,7 +30,9 @@ def test_browser_route_csrf_methods_cas_and_canonical_links(browser_app):
         assert client.get('/api/wikis/notes/short-name').status_code == 401
         page = client.get('/wikis/notes/settings')
         assert page.status_code == 200
-        assert 'Stable storage identifier: <code>atlas</code>' in page.text
+        assert '<h2>Optional alias</h2>' in page.text
+        assert 'Permanent wiki ID: <code>atlas</code>' in page.text
+        assert 'permanently reserved' in page.text
         assert 'data-wiki="atlas" data-expected-name="notes" data-name-version="1"' in page.text
         assert 'href="/wikis/atlas"' in page.text
         assert 'data-endpoint="/ui/api/wikis/atlas/settings"' in page.text
@@ -94,11 +96,13 @@ def test_preferred_name_editor_sends_version_and_requires_review_after_conflict(
         page.on('pageerror', lambda error: errors.append(str(error)))
         page.route(identity.settings.public_url + '/**', respond)
         page.goto(identity.settings.public_url + '/wikis/atlas/settings')
-        expect(page.get_by_text('Stable storage identifier:', exact=False)).to_contain_text('atlas')
-        page.get_by_label('Short name', exact=True).fill('research')
-        page.get_by_role('button', name='Save short name', exact=True).click()
-        expect(page.get_by_role('link', name='Reload current short name')).to_be_visible()
-        expect(page.get_by_role('button', name='Save short name', exact=True)).to_be_disabled()
+        expect(page.get_by_role('heading', name='Optional alias', exact=True)).to_be_visible()
+        expect(page.get_by_text('Permanent wiki ID:', exact=False)).to_contain_text('atlas')
+        expect(page.get_by_text('permanently reserved', exact=False)).to_be_visible()
+        page.get_by_label('Alias', exact=True).fill('research')
+        page.get_by_role('button', name='Save alias', exact=True).click()
+        expect(page.get_by_role('link', name='Reload current alias')).to_be_visible()
+        expect(page.get_by_role('button', name='Save alias', exact=True)).to_be_disabled()
         assert len(calls) == 1
         assert not unexpected
         expect(page.locator('#message')).to_have_text('')

@@ -6,6 +6,7 @@ Run `make check-browser` after installing Playwright Chromium and its OS librari
 import asyncio
 import json
 import os
+import re
 import socket
 import subprocess
 import threading
@@ -1175,14 +1176,15 @@ def test_browser_create_first_source_recovery_and_private_mobile(running_web, su
         expect(page.get_by_label("Wiki title")).to_be_focused()
         page.get_by_label("Wiki title").fill("Café plans")
         page.get_by_label("Purpose").fill("Keep our workshop plans together")
-        expect(page.locator("#wiki-slug")).to_have_value("cafe-plans")
+        slug = page.locator("#wiki-slug").input_value()
+        assert re.fullmatch(r"cafe-plans-[0-9a-f]{8}", slug), slug
         expect(page.locator("#create-advanced")).not_to_have_attribute("open", "")
         page.get_by_role("button", name="Create wiki", exact=True).click()
-        expect(page).to_have_url(public + "/wikis/cafe-plans")
+        expect(page).to_have_url(public + f"/wikis/{slug}")
         expect(page.get_by_role("heading", name="Add your first source")).to_be_visible()
         expect(page.get_by_text("Only you have access", exact=True)).to_be_visible()
-        assert app.state.service.state.wiki("cafe-plans")["owner"] == subject
-        assert app.state.service.state.grants("cafe-plans") == []
+        assert app.state.service.state.wiki(slug)["owner"] == subject
+        assert app.state.service.state.grants(slug) == []
         page.get_by_label("Paste text", exact=True).check()
         page.get_by_label("Source name").fill("Planning note")
         text = "Café workshop doors open at 09:30.\nBring a notebook.\n"
@@ -1196,7 +1198,7 @@ def test_browser_create_first_source_recovery_and_private_mobile(running_web, su
                 route.abort()
             else:
                 route.continue_()
-        page.route(public + "/ui/api/wikis/cafe-plans/sources", lose_reply)
+        page.route(public + f"/ui/api/wikis/{slug}/sources", lose_reply)
         page.get_by_role("button", name="Add source", exact=True).click()
         expect(page.locator("#source-message")).to_contain_text("could not be confirmed")
         expect(page.get_by_label("Text", exact=True)).to_have_value(text)
@@ -1206,8 +1208,8 @@ def test_browser_create_first_source_recovery_and_private_mobile(running_web, su
         expect(page.locator("#source-message")).to_contain_text("unsent source is still here")
         expect(page.get_by_label("Text", exact=True)).to_have_value(edited)
         expect(page.locator("#source-jobs")).to_contain_text("Saved automatically", timeout=15000)
-        assert len(app.state.service.state.jobs("cafe-plans")) == 1
-        original = app.state.service.git.original(app.state.service.state.wiki("cafe-plans"),
+        assert len(app.state.service.state.jobs(slug)) == 1
+        original = app.state.service.git.original(app.state.service.state.wiki(slug),
                                                  "raw/unfiled/Planning note.txt").read_bytes()
         assert original.decode() == text
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -1224,12 +1226,14 @@ def test_browser_create_collision_advanced_unicode_and_file_upload(running_web):
         browser_sign_in(page, identity, public)
         page.get_by_role("button", name="Create wiki").click()
         page.get_by_label("Wiki title").fill("Starter")
+        page.locator("#create-advanced summary").click()
+        page.get_by_label("Permanent wiki ID").fill("starter")
         page.get_by_role("button", name="Create wiki", exact=True).click()
-        expect(page.locator("#create-error")).to_contain_text("That short name is unavailable.")
-        expect(page.get_by_label("Short name")).to_be_focused()
-        page.get_by_label("Short name").fill("custom-notes")
+        expect(page.locator("#create-error")).to_contain_text("That wiki ID is unavailable.")
+        expect(page.get_by_label("Permanent wiki ID")).to_be_focused()
+        page.get_by_label("Permanent wiki ID").fill("custom-notes")
         page.get_by_label("Wiki title").fill("旅行")
-        expect(page.get_by_label("Short name")).to_have_value("custom-notes")
+        expect(page.get_by_label("Permanent wiki ID")).to_have_value("custom-notes")
         page.get_by_role("button", name="Create wiki", exact=True).click()
         expect(page).to_have_url(public + "/wikis/custom-notes")
         page.get_by_label("File", exact=True).set_input_files({
@@ -2328,9 +2332,11 @@ def test_browser_full_lifecycle_real_forgejo_adapter(running_web_real_forgejo):
         page.on("pageerror", lambda error: errors.append(str(error)))
         browser_sign_in(page, identity, public)
 
-        # 1. Create wiki
+        # 1. Create wiki with explicit custom permanent ID
         page.get_by_role("button", name="Create wiki").click()
         page.get_by_label("Wiki title").fill("Lifecycle handbook")
+        page.locator("#create-advanced summary").click()
+        page.get_by_label("Permanent wiki ID").fill("lifecycle-handbook")
         expect(page.locator("#wiki-slug")).to_have_value("lifecycle-handbook")
         page.get_by_role("button", name="Create wiki", exact=True).click()
         expect(page).to_have_url(public + "/wikis/lifecycle-handbook")
@@ -2436,9 +2442,11 @@ def test_browser_full_lifecycle_real_forgejo_adapter(running_web_real_forgejo):
         page.goto(public)
         page.get_by_role("button", name="Create wiki").click()
         page.get_by_label("Wiki title").fill("Lifecycle handbook")
+        page.locator("#create-advanced summary").click()
+        page.get_by_label("Permanent wiki ID").fill("lifecycle-handbook")
         expect(page.locator("#wiki-slug")).to_have_value("lifecycle-handbook")
         page.get_by_role("button", name="Create wiki", exact=True).click()
-        expect(page.locator("#create-error")).to_contain_text("That short name is unavailable.")
+        expect(page.locator("#create-error")).to_contain_text("That wiki ID is unavailable.")
         assert repo_key not in forgejo_mock.repos
         assert len(forgejo_mock.requests) == requests_before_reuse
         assert not errors
@@ -2461,6 +2469,8 @@ def test_browser_permanent_delete_mismatched_repo_id_aborts_safely(running_web_r
 
         page.get_by_role("button", name="Create wiki").click()
         page.get_by_label("Wiki title").fill("Safety check")
+        page.locator("#create-advanced summary").click()
+        page.get_by_label("Permanent wiki ID").fill("safety-check")
         expect(page.locator("#wiki-slug")).to_have_value("safety-check")
         page.get_by_role("button", name="Create wiki", exact=True).click()
         expect(page).to_have_url(public + "/wikis/safety-check")
@@ -2645,9 +2655,9 @@ def test_browser_short_name_and_agent_share_forms_do_not_double_submit_undefined
         # #short-name-form on settings page must only send PATCH .../short-name, never POST .../undefined.
         page.goto(public + "/wikis/starter/settings")
         mutations.clear()
-        page.get_by_label("Short name", exact=True).fill("handbook")
+        page.get_by_label("Alias", exact=True).fill("handbook")
         with page.expect_navigation():
-            page.get_by_role("button", name="Save short name", exact=True).click()
+            page.get_by_role("button", name="Save alias", exact=True).click()
         expect(page.locator("#short-name-form")).to_have_attribute("data-expected-name", "handbook")
         assert mutations == [("PATCH", public + "/ui/api/wikis/starter/short-name")]
 
@@ -2758,5 +2768,197 @@ def test_browser_conversation_new_aborts_if_workspace_closes_during_confirm(runn
         stored = page.evaluate("k => sessionStorage.getItem(k)", storage_key)
         assert "openRequest" not in (stored or "")
         expect(page.locator("#conversation-status")).to_have_text("Open a workspace to begin.")
+        assert not errors
+        browser.close()
+
+
+def test_browser_create_duplicate_titles_across_users_and_sharing(running_web):
+    app, identity, public = running_web
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        owner_ctx = browser.new_context()
+        owner_page = owner_ctx.new_page()
+        errors = []
+        owner_page.on("pageerror", lambda error: errors.append(str(error)))
+        browser_sign_in(owner_page, identity, public, "owner")
+
+        # Owner creates two wikis with the exact same title without opening Advanced.
+        slugs = []
+        for _ in range(2):
+            owner_page.goto(public)
+            owner_page.get_by_role("button", name="Create wiki").click()
+            owner_page.get_by_label("Wiki title").fill("Project notes")
+            slug = owner_page.locator("#wiki-slug").input_value()
+            assert re.fullmatch(r"project-notes-[0-9a-f]{8}", slug), slug
+            expect(owner_page.locator("#create-advanced")).not_to_have_attribute("open", "")
+            owner_page.get_by_role("button", name="Create wiki", exact=True).click()
+            expect(owner_page).to_have_url(public + f"/wikis/{slug}")
+            slugs.append(slug)
+        assert slugs[0] != slugs[1]
+
+        # Homepage keeps disambiguated labels and removes redundant slug from subtitles.
+        owner_page.goto(public)
+        expect(owner_page.locator(f'a.wiki-title[href="/wikis/{slugs[0]}"]')).to_have_text(
+            f"Project notes [{slugs[0]}]"
+        )
+        expect(owner_page.locator(f'a.wiki-title[href="/wikis/{slugs[1]}"]')).to_have_text(
+            f"Project notes [{slugs[1]}]"
+        )
+        for card_text in owner_page.locator(".wiki-card .wiki-info p").all_text_contents():
+            assert slugs[0] not in card_text and slugs[1] not in card_text and "starter" not in card_text
+
+        # Second user creates a wiki with the same title and also receives a shared one.
+        reader_ctx = browser.new_context()
+        reader_page = reader_ctx.new_page()
+        reader_page.on("pageerror", lambda error: errors.append(str(error)))
+        browser_sign_in(reader_page, identity, public, "reader")
+        reader_page.get_by_role("button", name="Create wiki").click()
+        reader_page.get_by_label("Wiki title").fill("Project notes")
+        reader_slug = reader_page.locator("#wiki-slug").input_value()
+        assert re.fullmatch(r"project-notes-[0-9a-f]{8}", reader_slug), reader_slug
+        assert reader_slug not in slugs
+        reader_page.get_by_role("button", name="Create wiki", exact=True).click()
+        expect(reader_page).to_have_url(public + f"/wikis/{reader_slug}")
+
+        identity.subject = "owner"
+        shared = httpx2.post(
+            public + f"/api/wikis/{slugs[0]}/share",
+            json={"subject": "reader", "role": "read"},
+            headers={"Authorization": "Bearer " + identity.tokens()["access_token"]},
+        )
+        assert shared.status_code == 200
+        identity.subject = "reader"
+        reader_page.goto(public)
+        expect(reader_page.locator(f'a.wiki-title[href="/wikis/{reader_slug}"]')).to_have_text("Project notes")
+        expect(reader_page.locator(f'a.wiki-title[href="/wikis/{slugs[0]}"]')).to_have_text(
+            "Project notes (Alex)"
+        )
+        for card_text in reader_page.locator(".wiki-card .wiki-info p").all_text_contents():
+            assert reader_slug not in card_text and slugs[0] not in card_text
+
+        assert not errors
+        owner_ctx.close()
+        reader_ctx.close()
+        browser.close()
+
+
+def test_browser_create_numeric_long_unicode_and_custom_slugs(running_web):
+    _app, identity, public = running_web
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page()
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        browser_sign_in(page, identity, public)
+
+        # 1. Numeric title gets wiki- prefix + stable 8-hex suffix across edits.
+        page.get_by_role("button", name="Create wiki").click()
+        page.get_by_label("Wiki title").fill("2026 Q3")
+        numeric_slug = page.locator("#wiki-slug").input_value()
+        assert re.fullmatch(r"wiki-2026-q3-[0-9a-f]{8}", numeric_slug), numeric_slug
+        suffix = numeric_slug.rsplit("-", 1)[-1]
+        page.get_by_label("Wiki title").fill("2026 Q4")
+        expect(page.locator("#wiki-slug")).to_have_value(f"wiki-2026-q4-{suffix}")
+        page.get_by_role("button", name="Create wiki", exact=True).click()
+        expect(page).to_have_url(public + f"/wikis/wiki-2026-q4-{suffix}")
+
+        # 2. Long title is bounded to 63 chars including -<8hex> with no trailing hyphen before suffix.
+        page.goto(public)
+        page.get_by_role("button", name="Create wiki").click()
+        page.get_by_label("Wiki title").fill("Very long engineering handbook " * 4)
+        long_slug = page.locator("#wiki-slug").input_value()
+        assert len(long_slug) <= 63, (len(long_slug), long_slug)
+        assert re.fullmatch(r"[a-z][a-z0-9-]*[a-z0-9]-[0-9a-f]{8}", long_slug), long_slug
+        assert "--" not in long_slug
+        page.get_by_role("button", name="Create wiki", exact=True).click()
+        expect(page).to_have_url(public + f"/wikis/{long_slug}")
+
+        # 3. Non-ASCII Unicode title falls back to wiki-<8hex>.
+        page.goto(public)
+        page.get_by_role("button", name="Create wiki").click()
+        page.get_by_label("Wiki title").fill("日本語メモ")
+        unicode_slug = page.locator("#wiki-slug").input_value()
+        assert re.fullmatch(r"wiki-[0-9a-f]{8}", unicode_slug), unicode_slug
+        page.get_by_role("button", name="Create wiki", exact=True).click()
+        expect(page).to_have_url(public + f"/wikis/{unicode_slug}")
+
+        # 4. Custom permanent ID override in Advanced is preserved across title edits.
+        page.goto(public)
+        page.get_by_role("button", name="Create wiki").click()
+        page.get_by_label("Wiki title").fill("Initial title")
+        page.locator("#create-advanced summary").click()
+        page.get_by_label("Permanent wiki ID").fill("manual-override-id")
+        page.get_by_label("Wiki title").fill("Updated title after override")
+        expect(page.get_by_label("Permanent wiki ID")).to_have_value("manual-override-id")
+        page.get_by_role("button", name="Create wiki", exact=True).click()
+        expect(page).to_have_url(public + "/wikis/manual-override-id")
+
+        assert not errors
+        browser.close()
+
+
+@pytest.mark.parametrize("failure_mode", ["500", "network", "malformed", "wrong-id"])
+def test_browser_create_uncertain_outcomes_lock_submit_and_block_duplicates(running_web, failure_mode):
+    _app, identity, public = running_web
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page()
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        browser_sign_in(page, identity, public)
+
+        held = []
+        post_count = 0
+
+        def intercept_create(route):
+            nonlocal post_count
+            if route.request.method == "POST":
+                post_count += 1
+                if failure_mode == "500":
+                    held.append(route)
+                elif failure_mode == "network":
+                    route.abort()
+                elif failure_mode == "wrong-id":
+                    route.fulfill(status=201, json={"slug": "unrelated", "status": "ready"})
+                else:
+                    route.fulfill(status=201, content_type="application/json", body="{}")
+            else:
+                route.continue_()
+
+        page.route(public + "/ui/api/wikis", intercept_create)
+        page.get_by_role("button", name="Create wiki").click()
+        page.get_by_label("Wiki title").fill("Uncertain outcome wiki")
+        submit_btn = page.locator('#create-form button[type="submit"]')
+        submit_btn.click()
+
+        if failure_mode == "500":
+            deadline = time.monotonic() + 10
+            while not held and time.monotonic() < deadline:
+                page.wait_for_timeout(20)
+            assert len(held) == 1
+            expect(submit_btn).to_be_disabled()
+            # Duplicate submit attempts (including closing & reopening while pending) must be blocked.
+            page.evaluate("() => document.getElementById('create-form').requestSubmit()")
+            page.locator("#create-dialog .close-dialog").first.click()
+            expect(page.locator("#create-dialog")).not_to_be_visible()
+            page.get_by_role("button", name="Create wiki").click()
+            expect(page.locator("#create-dialog")).to_be_visible()
+            expect(submit_btn).to_be_disabled()
+            page.evaluate("() => document.getElementById('create-form').requestSubmit()")
+            assert post_count == 1
+            held[0].fulfill(status=500, content_type="application/json",
+                            body='{"error": "Synthetic server error"}')
+
+        expect(submit_btn).to_be_disabled()
+        expect(page.locator("#create-error")).to_contain_text("could not be confirmed")
+        expect(page.locator('#create-error a[href="/"]')).to_have_text("My wikis")
+        expect(page.locator('#create-error a[href="/creation-attempts"]')).to_have_text("Creation attempts")
+        expect(page).to_have_url(public + "/")
+        # Reopening after uncertain lock keeps submit disabled and blocks any new POST.
+        page.locator("#create-dialog .close-dialog").first.click()
+        page.get_by_role("button", name="Create wiki").click()
+        expect(submit_btn).to_be_disabled()
+        page.evaluate("() => document.getElementById('create-form').requestSubmit()")
+        assert post_count == 1
         assert not errors
         browser.close()

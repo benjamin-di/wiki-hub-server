@@ -111,7 +111,7 @@ def fake_samba(root, control):
         path.chmod(0o755)
     files = {name: root / name for name in ("group", "passwd", "pdb", "sessions", "secrets", "log")}
     files["group"].write_text("root:x:0:\n")
-    files["passwd"].write_text("root:x:0:0::/root:/bin/sh\nbd:x:1001:1002::/home/bd:/sbin/nologin\n")
+    files["passwd"].write_text("root:x:0:0::/root:/bin/sh\nalice:x:1001:1002::/home/alice:/sbin/nologin\n")
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "WIKI_DRIVE_CONTROL": str(control),
            "WIKI_DRIVE_SMB_CONF": str(root / "smb.conf"), "WIKI_DRIVE_GROUP_FILE": str(files["group"]),
            "WIKI_DRIVE_PASSWD_FILE": str(files["passwd"]), "FAKE_PDB": str(files["pdb"]),
@@ -180,7 +180,7 @@ def test_creates_accounts_imports_one_time_password_and_reports(host):
     groups = files["group"].read_text()
     assert "wikidrive:x:699999:wd1" in groups and "wp1:x:700001:" in groups
     assert observed(control) == ("3", {"wd1": ["1", "1", "0"]})
-    assert "bd:x:1001" in files["passwd"].read_text()
+    assert "alice:x:1001" in files["passwd"].read_text()
 
 
 def test_disables_and_removes_devices_but_keeps_live_sessions_pending(host):
@@ -215,12 +215,12 @@ def test_disables_and_removes_devices_but_keeps_live_sessions_pending(host):
     files["sessions"].write_text("")
     assert run().returncode == 0
     assert observed(control) == ("3", {})
-    assert "wp1" not in files["group"].read_text() and "bd:x:1001" in files["passwd"].read_text()
+    assert "wp1" not in files["group"].read_text() and "alice:x:1001" in files["passwd"].read_text()
 
 
 def test_rejects_malformed_and_unlisted_entries(host):
     control, files, run = host
-    desired(control, 4, "person\t1002\tbd", "device\t1001\tbd\t1002\tactive",
+    desired(control, 4, "person\t1002\talice", "device\t1001\talice\t1002\tactive",
             "device\t600001\twd1;reboot\t700001\tactive", "person\t700001\twp1",
             "device\t600001\twd1\t700001\tactive")
     (control / "secrets" / "wd1").write_text("short\n")
@@ -228,7 +228,7 @@ def test_rejects_malformed_and_unlisted_entries(host):
     result = run()
     assert result.returncode == 0, result.stderr
     log = files["log"].read_text()
-    assert "bd" not in [line.split()[-1] for line in log.splitlines()] and "reboot" not in log
+    assert "alice" not in [line.split()[-1] for line in log.splitlines()] and "reboot" not in log
     assert not files["secrets"].exists()
     assert not (control / "secrets" / "wd1").exists()
     # A secret for an account that is not yet listed is kept for the application.
@@ -379,7 +379,7 @@ def test_unrelated_numeric_session_is_never_disconnected_or_reported(host):
     assert observed(control) == ("2", {})
 
 
-@pytest.mark.parametrize("other", ["bd", "wd2", "1001", "600002"])
+@pytest.mark.parametrize("other", ["alice", "wd2", "1001", "600002"])
 def test_shared_transport_never_terminates_another_principal(host, other):
     control, files, run = host
     desired(control, 2)

@@ -555,7 +555,9 @@ def validate_edits(changed, previous, available, source_reference=None, *, requi
             if target not in available:
                 errors.append((page, f"A new evidence citation does not resolve: {target}"))
         if ((require_evidence or source_reference and page.startswith("wiki/")) and prose
-                and text.strip() and text != previous.get(page) and not citations):
+                and text.strip() and text != previous.get(page) and not citations
+                # A reorganized index is a map of the wiki: the pages it links to carry the evidence.
+                and not (require_evidence and page == "wiki/index.md")):
             errors.append((page, f"Source-derived page {page} needs an original or reference citation."))
     if not errors:
         return

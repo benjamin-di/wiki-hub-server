@@ -40,8 +40,12 @@ REFERENCE_PRIOR = 0.4
 CATALOGUE_PRIOR = 0.4
 CATALOGUES = ("wiki/index.md", "wiki/log.md")
 ARCHIVE = "wiki/archive/"
+# A page scores by its best section, and to this extent by the best match of each term anywhere on the page.
+WHOLE_PAGE = 0.3
 # Word and similarity rankings are fused by reciprocal rank; a small constant favours each one's top pages.
-FUSION = 5
+# Similarity finds other wordings but orders pages less exactly, so it counts less than the words.
+FUSION = 10
+SIMILARITY = 0.7
 OPENING_CHARS = 700
 # Scripts written without spaces are indexed by character, so any part of a run can match.
 UNSPACED = re.compile("[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003134f]+")
@@ -485,9 +489,9 @@ def merge(outcomes, query, limit):
         fused = [sum(weights[n] for n in hit["page_terms"]) / sum(weights) / (FUSION + rank)
                  for rank, hit in enumerate(hits)]
         for hit, score in zip(hits, fused, strict=True):
-            hit["score"] = score * FUSION / 2
+            hit["score"] = score * FUSION / (1 + SIMILARITY)
         for rank, hit in enumerate(similar):
-            hit["score"] += 1 / (FUSION + rank) * FUSION / 2
+            hit["score"] += SIMILARITY / (FUSION + rank) * FUSION / (1 + SIMILARITY)
         hits.sort(key=lambda hit: -hit["score"])
     hits = hits[:limit]
     match = "all" if not hits else "similar"
@@ -667,14 +671,19 @@ class SearchIndex:
         try:
             for n, arm in zip(terms, arms, strict=True):
                 db.execute("INSERT INTO hits " + arm, (query.expression(*query.include[n]),))
-            weigh = " ".join(f"WHEN {n} THEN {weights[n]!r}" for n in terms)
-            # Each eligible page competes with its best section only.
+            weighted = "CASE term " + " ".join(f"WHEN {n} THEN {weights[n]!r}" for n in terms) + " END"
+            # Each eligible page is represented by its best section; `hit` blends the term scores the same way.
             best = dict(db.execute(
-                "SELECT page, id FROM (SELECT s.page, s.id, p.path, h.score * " + PRIOR_SQL + " AS score, "
+                "WITH ranked AS (SELECT s.page, s.id, h.score, "
                 "row_number() OVER (PARTITION BY s.page ORDER BY h.score DESC, s.id) AS place "
-                f"FROM (SELECT id, sum(score * CASE term {weigh} END) AS score FROM hits GROUP BY id) h "
-                "JOIN spans s ON s.id=h.id JOIN pages p ON p.id=s.page) "
-                f"WHERE place=1 AND {eligible} ORDER BY score DESC, path LIMIT ?",
+                f"FROM (SELECT id, sum(score * {weighted}) AS score FROM hits GROUP BY id) h "
+                "JOIN spans s ON s.id=h.id), "
+                f"whole AS (SELECT page, sum(score * {weighted}) AS score FROM (SELECT s.page, h.term, "
+                "max(h.score) AS score FROM hits h JOIN spans s ON s.id=h.id GROUP BY s.page, h.term) GROUP BY page) "
+                "SELECT page, ranked.id FROM ranked JOIN whole USING (page) JOIN pages p ON p.id=page "
+                f"WHERE place=1 AND {eligible} "
+                f"ORDER BY ({1 - WHOLE_PAGE} * ranked.score + {WHOLE_PAGE} * whole.score) * {PRIOR_SQL} DESC, path "
+                "LIMIT ?",
                 (*values, limit + 10)).fetchall()) if terms else {}
             db.execute("CREATE INDEX temp.hits_id ON hits(id)")
             similarity = {}
@@ -687,7 +696,8 @@ class SearchIndex:
                     if page not in best:
                         span = db.execute(
                             "SELECT h.id FROM spans s CROSS JOIN temp.hits h ON h.id=s.id WHERE s.page=? "
-                            "GROUP BY h.id ORDER BY sum(h.score) DESC, h.id LIMIT 1", (page,)).fetchone()
+                            f"GROUP BY h.id ORDER BY sum(h.score * {weighted}) DESC, h.id LIMIT 1",
+                            (page,)).fetchone() if terms else None
                         if not span and value < query.similar.floor:
                             continue
                         best[page] = span[0] if span else None
@@ -798,9 +808,10 @@ class SearchIndex:
             line, offset = first + place[0], place[1]
         found = passage(path, revision, content, line, page_title, heading,
                         body_start if line >= body_start else 1, offset)
-        found["terms"] = dict(db.execute("SELECT term,score FROM temp.hits WHERE id=?", (span,)))
-        found["page_terms"] = {term for term, in db.execute(
-            "SELECT DISTINCT term FROM temp.hits WHERE id IN (SELECT id FROM spans WHERE page=?)", (page,))}
+        found["terms"] = {term: (1 - WHOLE_PAGE) * (own or 0) + WHOLE_PAGE * whole for term, own, whole in db.execute(
+            "SELECT term, max(CASE WHEN id=? THEN score END), max(score) FROM temp.hits "
+            "WHERE id IN (SELECT id FROM spans WHERE page=?) GROUP BY term", (span, page))}
+        found["page_terms"] = set(found["terms"])
         return found
 
     def search(self, git, repo, revision, query, limit, weights=None):

@@ -17,8 +17,9 @@ again. SQLite 3.43 or later is required; the container image includes it.
 ## Reading results
 
 Pages are indexed by section, so a hit points at the matching section of a long
-page. A page appears once, at its best section. Terms count for more the rarer
-they are across all wikis the caller can read, never across wikis they cannot.
+page. A page appears once, at its best section, and earns part of its score from
+terms found elsewhere on it. Terms count for more the rarer they are across all
+wikis the caller can read, never across wikis they cannot.
 Maintained pages rank above extracted source text. The index and log pages rank
 low because they mention everything, and so does anything under `wiki/archive/`,
 which is the place for history worth keeping.
@@ -50,7 +51,8 @@ maintained pages in the background after a search finds pages without a vector,
 and keeps the vectors in each wiki's index. Archived wikis are not embedded, and
 deleting a wiki deletes its vectors.
 
-The service only improves ranking. While it is stopped, busy or unset, search
+The service only improves ranking, and meaning counts for less than the words
+themselves. While it is stopped, busy or unset, search
 matches words. Pages found by meaning alone must pass a similarity floor, so an
 unrelated question still finds nothing. Quoted phrases and bare identifiers
 always use words alone.

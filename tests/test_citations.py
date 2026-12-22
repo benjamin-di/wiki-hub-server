@@ -349,6 +349,18 @@ def test_block_content_inside_links_or_headings_needs_evidence(page, maintenance
                        "reference/doc.md", require_evidence=maintenance)
 
 
+def test_only_a_reorganization_may_write_an_uncited_index():
+    text = "# Handbook\n\nThis wiki covers the workshop and its tools.\n\n- [Tools](tools.md)\n"
+    validate_edits({"wiki/index.md": text}, {}, set(), require_evidence=True)
+    with pytest.raises(ContentError, match="wiki/index.md needs an original"):
+        validate_edits({"wiki/index.md": text}, {}, set(), "reference/doc.md")
+    with pytest.raises(ContentError, match="wiki/tools.md needs an original"):
+        validate_edits({"wiki/tools.md": text}, {}, set(), require_evidence=True)
+    with pytest.raises(ContentError, match="does not resolve: reference/missing.txt"):
+        validate_edits({"wiki/index.md": text + "\nSource: `reference/missing.txt`\n"}, {}, set(),
+                       require_evidence=True)
+
+
 @pytest.mark.parametrize("table", TABLE_EVIDENCE)
 @pytest.mark.parametrize("maintenance", [False, True])
 def test_table_repair_keeps_explicit_evidence_destinations(table, maintenance):

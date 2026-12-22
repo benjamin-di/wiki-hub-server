@@ -1,6 +1,6 @@
 [project]
 name = "wiki-hub"
-version = "7.1.2"
+version = "7.1.4"
 description = "Git-backed knowledge collections for people and agents"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -25,7 +25,7 @@ dependencies = [
     "onnxruntime>=1.20,<2",
     "pillow>=13,<14",
     "pillow-heif==1.4.0",
-    "pypdf>=6,<7",
+    "pypdf>=7.2,<8",
     "pypdfium2==5.15.2",
     "signin-window>=0.13.0,<0.15",
     "tokenizers>=0.22,<1",

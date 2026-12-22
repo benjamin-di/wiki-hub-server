@@ -2283,7 +2283,7 @@ class Service(Lifecycle):
                 "not evidence for new facts. Merge, rename or restructure pages as requested, preserving facts, dates, "
                 "conflicting accounts and direct citations to existing exact raw/ or reference/ file paths "
                 "(never directory/folder paths) on every changed prose "
-                "page, including output/ and wiki/index.md. Pure navigation needs no evidence citation. "
+                "page, including output/. Pure navigation and wiki/index.md need no evidence citation. "
                 + index_rules(work) + "Do not add, remove, rename or alter originals or extracted references. "
                 "Do not edit root files, run Git, install software or access other services. "
                 "Use only complete supplied content when replacing or deleting an existing page. "

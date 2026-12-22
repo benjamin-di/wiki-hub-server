@@ -7,6 +7,7 @@ import pytest
 
 from wiki_hub import search as search_module
 from wiki_hub.search import MAX_TERMS, PHRASE_WORDS, PIECE_STEP, Query, SearchIndex, merge, outline, term_weights
+from wiki_hub.semantic import Embedding
 
 NEWS = "".join(f"- 2031-0{n % 9 + 1}-11: updated hotel, flight, dentist, passport, pizza, internet and tax notes, "
                f"preferences and setup; see [[note-{n}]].\n" for n in range(400))
@@ -172,6 +173,46 @@ def test_archived_pages_stay_findable_below_current_ones():
                     "wiki/equipment/boiler.md": "# Heating\n\nThe boiler has a new warranty.\n"})
     assert [hit["path"] for hit in search(corpus, "boiler warranty")[1]] == [
         "wiki/equipment/boiler.md", "wiki/archive/old-index.md"]
+
+
+def test_a_page_that_covers_the_question_in_several_sections_beats_one_that_repeats_a_part():
+    corpus = built({
+        "wiki/a-minutes.md": "# Minutes\n\nferry timetable ferry timetable\n",
+        "wiki/trip.md": "# Island Trip\n\n## Crossing\n\nThe ferry timetable is seasonal.\n\n"
+                        "## Stay\n\nThe cabin has a stove.\n\n## Costs\n\nThe deposit is refundable.\n"})
+    assert search(corpus, "ferry timetable cabin deposit")[1][0]["path"] == "wiki/trip.md"
+
+
+def test_a_page_covering_the_question_is_a_candidate_however_many_pages_repeat_a_part():
+    corpus = built({**{f"wiki/apple-{n}.md": "# Fruit\n\napple apple\n" for n in range(11)},
+                    **{f"wiki/berry-{n}.md": "# Fruit\n\nberry berry\n" for n in range(11)},
+                    "wiki/orchard.md": "# Fruit\n\napple apple\n\n## South\n\nberry berry\n"})
+    assert search(corpus, "apple berry", 1)[1][0]["path"] == "wiki/orchard.md"
+
+
+def test_a_page_found_by_meaning_shows_the_same_section_at_any_limit():
+    corpus = built({**{f"wiki/both-{n}.md": "# Fruit\n\napple berry apple berry\n" for n in range(11)},
+                    "wiki/apple.md": "# Fruit\n\napple apple\n",
+                    "wiki/prices.md": "# Market\n\n## Foods\n\n" + "apple " * 6 + "\n\n## Prices\n\nberry\n"})
+    db = corpus["wiki"]
+    page = db.execute("SELECT id FROM pages WHERE path='wiki/prices.md'").fetchone()[0]
+    db.execute("INSERT INTO vectors VALUES(?,?,?)", (page, "model", bytes([100, 0])))
+    query = Query("apple berry")
+    query.similar = Embedding("model", 0.84, [bytes([100, 0])])
+    for limit in (1, 2, 10):
+        found, _ = SearchIndex.select(db, "a" * 40, query, limit)
+        assert [hit["heading"] for hit in found if hit["path"] == "wiki/prices.md"] == ["Prices"], limit
+
+
+def test_the_best_word_match_stays_above_a_weaker_one_that_is_closer_in_meaning():
+    def hit(name, score, similarity):
+        return {"path": f"wiki/{name}.md", "terms": {0: score} if score else {}, "page_terms": {0} if score else set(),
+                "similarity": similarity}
+
+    hits = [hit("words", 3.0, 0.85), hit("between", 2.5, None), hit("meaning", 2.0, 0.95),
+            hit("other-wording", 0, 0.92), hit("another-wording", 0, 0.91)]
+    ranked = merge({"wiki": (hits, {"sections": 100, "counts": [3]})}, Query("boiler"), 10)[1]
+    assert [hit["path"] for hit in ranked[:2]] == ["wiki/words.md", "wiki/meaning.md"]
 
 
 def test_the_best_page_survives_when_a_term_is_common_only_in_its_own_wiki():

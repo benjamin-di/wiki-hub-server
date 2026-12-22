@@ -2,6 +2,34 @@
 
 All notable changes are recorded here. This project follows Semantic Versioning.
 
+## [7.1.4] - 2026-12-23
+
+### Security
+
+- A small PDF with an oversized character map no longer makes the extractor use more than 1 GB of memory (GHSA-vxwm-8m4v-3m2w). `pypdf` 7.2 or later is now required.
+- Update `soupsieve` (GHSA-mmhr-3c5m-f64f), `dnspython` (GHSA-vvf4-9x63-8xvv) and `opentelemetry-api` (GHSA-mf5v-w3w3-f6cg) to fixed versions.
+
+### Upgrade
+
+- Action required: none.
+- Rollback: compatible with `7.1.3`, `7.1.2`, `7.1.1`, `7.1.0` and `7.0.0`.
+
+## [7.1.3] - 2026-12-23
+
+### Changed
+
+- Search ranks a page by its best section and, to a smaller extent, by terms found elsewhere on it, so a page covering the whole question rises above one that repeats a part of it.
+- Closeness in meaning counts for less than matching words when both rankings are combined.
+
+### Fixed
+
+- Reorganizing a wiki may write `wiki/index.md` without citations. It used to fail the first model pass and need a second. An ingest that writes the index must still cite its source.
+
+### Upgrade
+
+- Action required: none.
+- Rollback: compatible with `7.1.2`, `7.1.1`, `7.1.0` and `7.0.0`.
+
 ## [7.1.2] - 2026-12-23
 
 ### Changed

@@ -60,5 +60,5 @@ maintenance if physical LFS reclamation must be verified. See
 
 Every new or changed source-derived prose page (including `wiki/index.md`) needs
 a direct local `raw/` or `reference/` citation; pure navigation lists are
-exempt. There is no failed-job republish operation—never push retained worktrees
+exempt, and so is `wiki/index.md` when a wiki is reorganized. There is no failed-job republish operation—never push retained worktrees
 directly or edit the job journal to bypass publication checks.

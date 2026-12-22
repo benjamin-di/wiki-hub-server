@@ -1783,6 +1783,16 @@
       "name": "wiki settings",
       "schema": {
         "properties": {
+          "--description": {
+            "action": "_StoreAction",
+            "aliases": [
+              "--description"
+            ],
+            "default": null,
+            "description": "what the wiki covers, shown when choosing a wiki; empty to clear",
+            "nargs": null,
+            "type": "string"
+          },
           "--local-copies": {
             "action": "_StoreAction",
             "aliases": [

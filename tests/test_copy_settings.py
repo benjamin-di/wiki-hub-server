@@ -37,7 +37,7 @@ async def test_copy_policies_control_git_without_removing_mcp_read_access(servic
     monkeypatch.setattr(service.forgejo, "revoke_copies", lambda *args: revoked.append(args))
     assert await service.clone("reader", "starter")
     result = await service.wiki_settings("owner", "starter", False)
-    assert result == {"wiki": "starter", "local_copies": False, "pending": False}
+    assert result == {"wiki": "starter", "description": "", "local_copies": False, "pending": False}
     assert {args[-1] for args in revoked} == {"owner", "reader"}
     assert projections[-1][-2:] == ("reader", "none")
     for user in ("owner", "reader"):

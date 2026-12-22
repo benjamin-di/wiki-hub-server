@@ -17,6 +17,11 @@ optional alias in Settings. Changing the title or alias leaves the ID and folder
 paths intact. Old aliases continue to work under current permissions. Deleting
 a wiki permanently reserves its ID and aliases.
 
+A Manager can also set a description in Settings: what the wiki covers, in up to
+500 characters. It appears in **My wikis** and in the list assistants use to
+choose a wiki. The purpose given at creation is its first value. Leave it empty
+to show assistants the opening of the index page instead.
+
 If the browser cannot confirm creation, check **My wikis** for a ready or
 unfinished wiki and **Creation attempts** for interrupted setup before starting
 again. A new request with a different ID can create a second wiki.

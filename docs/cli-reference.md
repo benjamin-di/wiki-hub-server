@@ -388,6 +388,7 @@ Requires a subcommand.
 | `-h, --help` | no | `string` | `null` |
 | `wiki` | yes | `string` | `null` |
 | `--local-copies` | no | `string` | `null` |
+| `--description` | no | `string` | `null` |
 
 ## `wiki share`
 

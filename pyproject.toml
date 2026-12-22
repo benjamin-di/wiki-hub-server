@@ -1,6 +1,6 @@
 [project]
 name = "wiki-hub"
-version = "7.0.0"
+version = "7.1.2"
 description = "Git-backed knowledge collections for people and agents"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -21,11 +21,14 @@ dependencies = [
     "keyring>=25,<26",
     "markdown-it-py>=4,<5",
     "markitdown[docx,xlsx,pptx]==0.1.9",
+    "numpy>=2,<3",
+    "onnxruntime>=1.20,<2",
     "pillow>=13,<14",
     "pillow-heif==1.4.0",
     "pypdf>=6,<7",
     "pypdfium2==5.15.2",
     "signin-window>=0.13.0,<0.15",
+    "tokenizers>=0.22,<1",
     "uvicorn>=0.35",
 ]
 
@@ -39,6 +42,7 @@ wiki-hub = "wiki_hub.server:main"
 wiki-runner = "wiki_hub.runner:main"
 wiki-extractor = "wiki_hub.extractor:main"
 wiki-reader = "wiki_hub.reader:main"
+wiki-embedder = "wiki_hub.embedder:main"
 
 [dependency-groups]
 dev = [

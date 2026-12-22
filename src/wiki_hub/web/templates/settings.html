@@ -12,6 +12,17 @@
 </div>
 <div id="message" class="status" role="status"></div>
 <section class="panel">
+  <h2>Description</h2>
+  <p class="muted">Say what this wiki covers. People and assistants see it when they choose a wiki. Leave it empty to show the opening of the index page.</p>
+  <form class="manage-form" data-endpoint="/ui/api/wikis/{{ wiki.slug }}/settings">
+    <label for="wiki-description">What this wiki covers</label>
+    <textarea id="wiki-description" name="description" rows="3" maxlength="500">{{ copies.description }}</textarea>
+    <div class="actions">
+      <button class="button primary" type="submit">Save description</button>
+    </div>
+  </form>
+</section>
+<section class="panel">
   <h2>Optional alias</h2>
   <p class="muted">Permanent wiki ID: <code>{{ wiki.slug }}</code>. Git, Drive, and Inbox paths keep this identifier. Aliases are global across Wiki Hub and permanently reserved once claimed—previous aliases stay reserved and continue to address this wiki under current access.</p>
   {% if wiki.status == 'ready' %}

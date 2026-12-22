@@ -238,7 +238,8 @@ def edits(work, result, byte_limit, supplied_files=None, *, kind="ingest", filin
     if not isinstance(result, dict) or "edits" not in result or set(result) - fields:
         raise ContentError("The model must return an edits object.")
     changes = result["edits"]
-    if not isinstance(changes, list) or not 1 <= len(changes) <= 32:
+    # Reorganizing may find nothing to change; a new source always yields a page edit.
+    if not isinstance(changes, list) or not (kind == "maintenance" or changes) or len(changes) > 32:
         raise ContentError("The model must return between 1 and 32 file edits.")
     validated, used, total = [], set(), 0
     for change in changes:

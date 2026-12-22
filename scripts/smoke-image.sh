@@ -34,4 +34,29 @@ with tempfile.TemporaryDirectory() as directory:
     assert "SYNTHETIC RECEIPT 12345" in extract_text(source), "HEIF decode/OCR failed"
 print("HEIF decode/OCR passed", pillow_heif.libheif_info()["libheif"])
 PY
+# The bundled model must load and tell topics apart across languages, as the user the service runs as.
+docker run --rm -i --network none --read-only --memory 768m --cap-drop ALL \
+  --entrypoint python "$image" - <<'PY'
+import os
+from pathlib import Path
+
+import numpy
+
+from wiki_hub.embedder import MODEL_DIR, Model
+
+assert os.getuid() != 0 and os.environ["ORT_DISABLE_TELEMETRY"] == "1"
+model = Model(Path(MODEL_DIR), 2)
+
+
+def similarity(question, page):
+    a, b = (numpy.frombuffer(model(kind, [text])[0], numpy.int8).astype(float)
+            for kind, text in (("query", question), ("passage", page)))
+    return float(a @ b / numpy.linalg.norm(a) / numpy.linalg.norm(b))
+
+
+near = similarity("Wer ist unser Zahnarzt?", "Example Dental Studio. The family's dentist, for check-ups and teeth.")
+far = similarity("Wer ist unser Zahnarzt?", "Garden. Prune the roses in winter.")
+assert near > far + 0.03, f"Similarity model failed: {near:.3f}, {far:.3f}"
+print(f"Similarity model passed {near:.3f} > {far:.3f}")
+PY
 docker run --rm --network none --read-only --entrypoint git "$image" lfs version

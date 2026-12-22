@@ -1637,9 +1637,11 @@ def parser() -> argparse.ArgumentParser:
         command.add_argument("wiki")
     identity = sub.add_parser("whoami", help="Show your immutable sign-in subject for a wiki owner to share with")
     identity.add_argument("--access", action="store_true", help="Include your current effective wiki permissions")
-    wiki_settings = sub.add_parser("settings", help="Inspect or change a wiki's Git-copy policy")
+    wiki_settings = sub.add_parser("settings", help="Inspect or change a wiki's description or Git-copy policy")
     wiki_settings.add_argument("wiki")
-    wiki_settings.add_argument("--local-copies", choices=("allow", "deny"))
+    changes = wiki_settings.add_mutually_exclusive_group()
+    changes.add_argument("--local-copies", choices=("allow", "deny"))
+    changes.add_argument("--description", help="what the wiki covers, shown when choosing a wiki; empty to clear")
     user = sub.add_parser("user", help="Manage per-person settings as the configured owner")
     users = user.add_subparsers(dest="user_command", required=True)
     user_settings = users.add_parser("set")
@@ -1966,7 +1968,9 @@ def main(argv: list[str] | None = None) -> int:
             value = client.request("GET", "/api/me/access" if args.access else "/api/me")
         elif args.command == "settings":
             path = f"/api/wikis/{args.wiki}/settings"
-            value = (client.request("GET", path) if args.local_copies is None else
+            value = (client.request("POST", path, json={"description": args.description})
+                     if args.description is not None else
+                     client.request("GET", path) if args.local_copies is None else
                      client.request("POST", path, json={"local_copies": args.local_copies == "allow"}))
         elif args.command == "user":
             if args.user_command == "set":

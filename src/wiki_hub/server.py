@@ -467,6 +467,8 @@ def create_app(settings=None, service=None, verifier=None, *, web_transport=None
                         return JSONResponse(await service.archive(caller, wiki, data["archived"]),
                                             headers={"Cache-Control": "no-store"})
                     if operation == "settings":
+                        if set(data) == {"description"}:
+                            return JSONResponse(await service.describe_wiki(caller, wiki, data["description"]))
                         if type(data.get("local_copies")) is not bool:
                             raise ContentError("local_copies must be true or false.")
                         return JSONResponse(await service.wiki_settings(caller, wiki, data["local_copies"]))

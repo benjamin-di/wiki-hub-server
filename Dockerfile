@@ -13,6 +13,16 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd -g 1001 wiki && useradd -u 1001 -g 1001 -M wiki \
     && mkdir /data /workspaces && chown 1001:1001 /data /workspaces
+# The optional wiki-embedder's local model: intfloat/multilingual-e5-small (MIT), quantized for CPUs.
+# Create its directory first: ADD would give new directories the files' mode, which cannot be entered.
+RUN mkdir -p /opt/models/multilingual-e5-small
+ARG E5_REVISION=761b726dd34fb83930e26aab4e9ac3899aa1fa78
+ADD --chmod=0644 --checksum=sha256:f80102d3f2a1229f387d3c81909990d8945513e347b0eab049f7de3c6f98c193 \
+    https://huggingface.co/Xenova/multilingual-e5-small/resolve/${E5_REVISION}/onnx/model_quantized.onnx \
+    /opt/models/multilingual-e5-small/model_quantized.onnx
+ADD --chmod=0644 --checksum=sha256:0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39 \
+    https://huggingface.co/Xenova/multilingual-e5-small/resolve/${E5_REVISION}/tokenizer.json \
+    /opt/models/multilingual-e5-small/tokenizer.json
 COPY --from=uv /uv /usr/local/bin/uv
 WORKDIR /app
 ENV UV_PROJECT_ENVIRONMENT=/opt/venv UV_LINK_MODE=copy
@@ -42,6 +52,8 @@ LABEL org.opencontainers.image.title="wiki-hub" \
       org.opencontainers.image.revision="${VCS_REF}" \
       org.opencontainers.image.created="${BUILD_DATE}"
 ENV PATH="/opt/venv/bin:$PATH" PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 HOME=/data
+# ONNX Runtime otherwise reports usage to its vendor, and reads this only before it is first loaded.
+ENV ORT_DISABLE_TELEMETRY=1
 USER 1001:1001
 EXPOSE 8000
 ENTRYPOINT ["wiki-hub"]

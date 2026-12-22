@@ -277,6 +277,7 @@ class BrowserWeb:
                 "title": label["title"], "label": label["label"], "owner": label["owner"],
                 "is_owner": wiki["owner"] == subject, "shared_count": label["shared_count"],
                 "status": wiki["status"], "role": role,
+                "description": "" if wiki["status"] in ARCHIVE_STATES else wiki["description"],
                 "archived": wiki["status"] in ARCHIVE_STATES,
                 "state_label": {"ready": "Ready", "archived": "Archived", "archiving": "Archiving…",
                                 "reopening": "Reopening…", "initializing": "Setting up…",
@@ -910,6 +911,8 @@ class BrowserWeb:
                     recipients, lambda: self.service.allowed(subject, slug, "admin", metadata=True))
                 return {"refreshed": True, "unavailable": failed, "not_found": not_found, "pending": bool(failed)}
             if operation == "settings":
+                if post and set(data) == {"description"}:
+                    return await self.service.describe_wiki(subject, slug, data["description"])
                 if post and type(data.get("local_copies")) is not bool:
                     raise ContentError("Choose whether managed copies are allowed.")
                 request.state.pending_check = lambda: self.service.state.copy_setting("wiki", slug)["pending"]

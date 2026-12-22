@@ -175,6 +175,7 @@ class State:
             columns = {row["name"] for row in db.execute("PRAGMA table_info(wikis)")}
             for name, declaration in {
                 "previous_status": "TEXT", "purge_at": "TEXT", "trash_sealed": "INTEGER NOT NULL DEFAULT 0",
+                "description": "TEXT NOT NULL DEFAULT ''",
             }.items():
                 if name not in columns:
                     db.execute(f"ALTER TABLE wikis ADD COLUMN {name} {declaration}")
@@ -390,6 +391,10 @@ class State:
             aliases.preserve_starter_skip(db, op["previous_owner"])
             aliases.preserve_starter_skip(db, op["owner"])
             db.execute("UPDATE access_versions SET version=version+1 WHERE wiki=?", (op["wiki"],))
+
+    def set_description(self, slug, description):
+        with self.connect() as db:
+            db.execute("UPDATE wikis SET description=? WHERE slug=?", (description, slug))
 
     def copy_setting(self, kind, key):
         with self.connect() as db:
@@ -1462,6 +1467,8 @@ class State:
                                    "placement", "filed_path", "filing_note", "bundle_name", "drive_bundle",
                                    "drive_phase", "drive_origin", "drive_changed_pages",
                                    "on_unsupported", "extraction_status", "unextracted_sources")}
+            if row["kind"] == "maintenance" and row["status"] == "completed" and not row["revision"]:
+                result["note"] = "The run finished without changing any page."
             if row["kind"] == "ingest":
                 result["placement"] = json.loads(row["placement"]) if row["placement"] else {"mode": "auto"}
                 if row["status"] == "completed":

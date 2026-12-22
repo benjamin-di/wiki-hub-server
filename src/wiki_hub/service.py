@@ -94,8 +94,9 @@ from .lifecycle import TRASH_STATES, Denied, Lifecycle, safe_children, safe_remo
 from .reader_client import ReaderClient, sibling_clean_pdf_path
 from .references import backfill_reference, reference_inventory, source_manifest
 from .refile import raw_path
-from .search import Query, SearchIndex, lines, searchable, summary
+from .search import Query, SearchIndex, lines, merge, searchable, summary, term_weights
 from .seed import literal
+from .semantic import BATCH, EmbedderClient
 from .state import AccessConflict, State, UploadGrant
 from .visuals import image_inputs
 from .workspaces import Workspaces
@@ -184,6 +185,25 @@ def model_failure(job_id, result):
     return message, f"outcome={result.get('outcome')!s:.20} attempts={','.join(summary)}"
 
 
+INDEX_BYTES = 64 * 1024
+
+
+def index_rules(work):
+    """What the model may keep in a wiki's opening page. A catalogue of every page and event outgrows any reader."""
+    rules = (
+        "wiki/index.md is a short map: a title, one paragraph on what the wiki covers, and links to its main pages "
+        "grouped by topic, each with a few words. Wiki Hub lists and searches every page itself, so the index does not "
+        "need every page. Its paragraph states the wiki's lasting scope. Never put news, the latest source, change "
+        "notes or a history there. Edit it only when a main page is added, renamed or removed or the scope changes, "
+        "even if AGENTS.md asks for an index update on every ingest. ")
+    index = work / "wiki/index.md"
+    size = index.stat().st_size if index.is_file() and not index.is_symlink() else 0
+    if size > INDEX_BYTES:
+        rules += (f"This wiki's index is {size // 1024} KB, far longer than a map: do not read it whole or add to it, "
+                  "and search the wiki's files for relevant pages instead. ")
+    return rules
+
+
 class SearchSlots:
     """Shared capacity for repository snapshots, indexing, matching and fallback."""
 
@@ -268,7 +288,8 @@ class InvalidUploadLink(ContentError):
 
 
 class Service(Lifecycle):
-    def __init__(self, settings, forgejo=None, git=None, runner=None, *, extractor=None, reader_client=None):
+    def __init__(self, settings, forgejo=None, git=None, runner=None, *, extractor=None, reader_client=None,
+                 embedder=None):
         self.settings = settings
         self.state = State(settings.state_dir)
         self.forgejo = forgejo or Forgejo(settings)
@@ -280,6 +301,8 @@ class Service(Lifecycle):
             if reader_client is not None
             else (ReaderClient(settings.reader_url, settings.reader_token_file) if settings.reader_url else None)
         )
+        self.embedder = embedder or (EmbedderClient(settings.embedder_url) if settings.embedder_url else None)
+        self.embedding = set()
         self.locks = {}
         self.write_locks = {}
         # Wikis whose edit publication found the write lock held; a backfill yields to them.
@@ -293,7 +316,7 @@ class Service(Lifecycle):
         self.search_slots = SearchSlots(3)
         self.index_locks = {}
         self.tasks = set()
-        self.trash_task = None
+        self.trash_task = self.refresh_task = None
         self.closing = False
         self.state.recover()
         self.drive = Drive(settings, self.git)
@@ -584,11 +607,25 @@ class Service(Lifecycle):
             # removal reaches the file server before the change reports success.
             await self._project_drive(wiki["slug"])
 
-    async def wiki_settings(self, subject, slug, enabled=None):
+    async def describe_wiki(self, subject, slug, description):
+        """Set what this wiki covers, as every reader and agent sees it in the wiki list."""
         slug = self.resolve_wiki(slug)
         self.allowed(subject, slug, "admin", metadata=True)
+        if isinstance(description, str):
+            description = " ".join(description.split())
+        if (not isinstance(description, str) or len(description) > 500
+                or any(unicodedata.category(c).startswith("C") or c in "\u2028\u2029" for c in description)):
+            raise ContentError("Describe the wiki in one paragraph of up to 500 characters.")
+        async with self.access_lock(slug):
+            self.allowed(subject, slug, "admin", metadata=True)
+            self.state.set_description(slug, description)
+        return await self.wiki_settings(subject, slug)
+
+    async def wiki_settings(self, subject, slug, enabled=None):
+        slug = self.resolve_wiki(slug)
+        wiki = self.allowed(subject, slug, "admin", metadata=True)
         if enabled is None:
-            return {"wiki": slug, **self.state.copy_setting("wiki", slug)}
+            return {"wiki": slug, "description": wiki["description"], **self.state.copy_setting("wiki", slug)}
         if type(enabled) is not bool:
             raise ContentError("local_copies must be true or false.")
         async with self.copy_lock, self.access_lock(slug):
@@ -602,7 +639,7 @@ class Service(Lifecycle):
                 await self._project_copies(wiki, recipient, role)
             self.state.copy_projected("wiki", slug)
             await self._drive_access_changed([slug])
-            return {"wiki": slug, **self.state.copy_setting("wiki", slug)}
+            return {"wiki": slug, "description": wiki["description"], **self.state.copy_setting("wiki", slug)}
 
     async def user_settings(self, subject, recipient, enabled=None):
         self.require_active(subject)
@@ -781,10 +818,14 @@ class Service(Lifecycle):
         ]
         if not include_descriptions:
             return result
+        described = {row["slug"]: row["description"] for row in rows if row["description"]}
+        for wiki in result:
+            if wiki["slug"] in described:
+                wiki["description"] = described[wiki["slug"]]
         if result:
             self._overview_owners.update({row["slug"]: row["repo_owner"] for row in rows})
             deadline = time.monotonic() + DISCOVERY_BUDGET
-            pending = iter(result)
+            pending = iter([wiki for wiki in result if wiki["slug"] not in described])
 
             async def refresh_worker():
                 for wiki in pending:
@@ -1209,6 +1250,8 @@ class Service(Lifecycle):
                 wiki = self.state.wiki(slug)
             await self._thread(self.git.seed, wiki, purpose)
             await self._project_copies(wiki, owner, "admin")
+            if purpose:
+                self.state.set_description(slug, " ".join(purpose.split())[:500])
             self.state.ready(slug)
             self._schedule_drive_labels()
             return {"slug": slug, "title": wiki["title"], "status": "ready"}
@@ -1554,6 +1597,9 @@ class Service(Lifecycle):
         if "\x00" in query:
             raise ContentError("Search queries must not contain NUL bytes.")
         limit, parsed = int(limit), Query(query)
+        if self.embedder is not None and parsed.descriptive:
+            self.require_active(subject)
+            parsed.similar = await self.embedder.embed("query", [query])
         if wiki is not None:
             outcomes = {wiki: await self._search_wiki(subject, wiki, parsed, limit)}
             unavailable = []
@@ -1566,10 +1612,34 @@ class Service(Lifecycle):
                         scope.append(row["slug"])
                 except Denied:
                     continue
-            results = await asyncio.gather(*(self._search_wiki(subject, slug, parsed, limit, SEARCH_LOCK_WAIT)
-                                             for slug in scope), return_exceptions=True)
-            outcomes, unavailable = {}, []
-            for slug, outcome in zip(scope, results, strict=True):
+            outcomes, unavailable = await self._search_wikis(subject, scope, parsed, limit)
+            unavailable = [slug for slug in unavailable if self._still_allowed(subject, slug)]
+        match, ranked = merge({slug: (hits, stats) for slug, (_, hits, stats, _) in outcomes.items()}, parsed, limit)
+        result = {"match": match, "results": ranked,
+                  "search_modes": {slug: mode for slug, (_, _, _, mode) in outcomes.items()}}
+        if wiki is not None:
+            return {"wiki": wiki, "revision": outcomes[wiki][0], **result}
+        revisions = {slug: revision for slug, (revision, _, _, _) in outcomes.items()}
+        return {"revisions": revisions, **result, **({"unavailable": unavailable} if unavailable else {})}
+
+    async def _search_wikis(self, subject, scope, query, limit):
+        """Every wiki's best pages, chosen with term statistics from exactly the wikis that are returned."""
+        counted = dict(zip(scope, await asyncio.gather(*(
+            self._count_terms(subject, slug, query, SEARCH_LOCK_WAIT) for slug in scope)), strict=True))
+        unavailable = []
+        for _ in range(5):
+            used = {slug: stats for slug, (_, stats, _) in counted.items() if stats is not None}
+            weights = term_weights(list(used.values())) if used else None
+
+            async def one(slug, snapshot, error, weights=weights):
+                if error is not None:
+                    raise error
+                return await self._search_wiki(subject, slug, query, limit, SEARCH_LOCK_WAIT, weights, snapshot)
+
+            results = await asyncio.gather(*(one(slug, snapshot, error) for slug, (snapshot, _, error)
+                                             in counted.items()), return_exceptions=True)
+            outcomes = {}
+            for slug, outcome in zip(counted, results, strict=True):
                 if isinstance(outcome, Denied):
                     continue
                 if isinstance(outcome, (TimeoutError, GitError, ForgejoError, ContentError)):
@@ -1578,61 +1648,126 @@ class Service(Lifecycle):
                     unavailable.append(slug)
                 elif isinstance(outcome, BaseException):
                     raise outcome
-                else:
+                # Results gathered before a concurrent revocation are not returned.
+                elif self._still_allowed(subject, slug):
                     outcomes[slug] = outcome
-            for slug in list(outcomes):
-                try:
-                    # Results gathered before a concurrent revocation are not returned.
-                    self.allowed(subject, slug)
-                except Denied:
-                    del outcomes[slug]
-            unavailable = [slug for slug in unavailable if self._still_allowed(subject, slug)]
-        strict = any(hits for _, hits, _, _ in outcomes.values())
-        match = "all" if strict or not any(loose for _, _, loose, _ in outcomes.values()) else "any"
-        merged = [{"wiki": slug, **hit} for slug, (_, hits, loose, _) in outcomes.items()
-                  for hit in (hits if match == "all" else loose)]
-        merged.sort(key=lambda item: (0 if item["path"].startswith("wiki/") else 1, -item["score"],
-                                      item["wiki"], item["path"]))
-        result = {"match": match, "results": merged[:limit],
-                  "search_modes": {slug: mode for slug, (_, _, _, mode) in outcomes.items()}}
-        if wiki is not None:
-            return {"wiki": wiki, "revision": outcomes[wiki][0], **result}
-        revisions = {slug: revision for slug, (revision, _, _, _) in outcomes.items()}
-        return {"revisions": revisions, **result, **({"unavailable": unavailable} if unavailable else {})}
+            final = {slug: stats for slug, (_, _, stats, _) in outcomes.items()}
+            if not query.include or final == used:
+                return outcomes, unavailable
+            # A wiki was lost or recovered meanwhile. Choose again, so it neither shapes nor misses the ranking.
+            counted = {slug: (counted[slug][0], stats, None) for slug, stats in final.items()}
+        raise ContentError("Access to your wikis kept changing during this search. Search again.")
 
-    async def _search_wiki(self, subject, wiki, query, limit, wait=None):
-        """All-term hits, and any-term hits when those are empty, from one accepted revision."""
+    async def _count_terms(self, subject, wiki, query, wait):
+        """One wiki's (accepted snapshot, term statistics, error), so that all wikis can weigh terms alike."""
+        if not query.include:
+            return None, None, None
+        snapshot = None
+        try:
+            async with self._indexed_read(subject, wiki, wait) as snapshot:
+                index = SearchIndex(self.settings, wiki)
+                return snapshot, await self._thread(index.count, self.git, *snapshot, query), None
+        except (Denied, TimeoutError, sqlite3.Error, OSError, GitError, ForgejoError, ContentError) as error:
+            # With a snapshot only the index failed, and the search itself falls back to accepted content.
+            return snapshot, None, None if snapshot else error
+
+    async def _search_wiki(self, subject, wiki, query, limit, wait=None, weights=None, snapshot=None):
+        """One wiki's candidate pages and term statistics from one accepted revision, for `merge`."""
         wiki = self.resolve_wiki(wiki)
         self.allowed(subject, wiki)
-        async with self._indexed_read(subject, wiki, wait) as (repo, revision):
+        async with self._indexed_read(subject, wiki, wait, snapshot) as (repo, revision):
             if not query.include:
                 self.allowed(subject, wiki)
-                return revision, [], [], "none"
+                return revision, [], {"sections": 0, "counts": []}, "none"
             index = SearchIndex(self.settings, wiki)
             try:
-                hits = await self._thread(index.search, self.git, repo, revision, query, limit)
-                loose = [] if hits or len(query.include) < 2 else await self._thread(
-                    index.search, self.git, repo, revision, query, limit, True)
+                hits, stats = await self._thread(index.search, self.git, repo, revision, query, limit,
+                                                 weights)
             except (sqlite3.Error, OSError, GitError, ContentError):
                 await self._thread(self._discard, index, wiki)
             else:
                 self.allowed(subject, wiki)
-                return revision, hits, loose, "index"
-            hits, loose, mode = await self._thread(index.fallback, self.git, repo, revision, query, limit)
+                if stats.pop("pending", False):
+                    self._schedule_vectors(wiki)
+                return revision, hits, stats, "index"
+            (hits, stats), mode = await self._thread(index.fallback, self.git, repo, revision, query, limit,
+                                                       weights)
+            stats.pop("pending", None)
             log.warning("Search fallback for %s uses %s", wiki, mode)
             self.allowed(subject, wiki)
-            return revision, hits, loose, mode
+            return revision, hits, stats, mode
+
+    async def _refresh_indexes(self):
+        """After an upgrade, rebuild outdated indexes and missing vectors before a search has to wait for them."""
+        ready = [row["slug"] for row in self.state.all_wikis() if row["status"] == "ready"]
+        for slug in ready:
+            index = SearchIndex(self.settings, slug)
+            try:
+                if not await self._thread(index.outdated):
+                    continue
+                async with self.lock(slug):
+                    row = self.state.wiki(slug)
+                    if not row or row["status"] != "ready":
+                        continue
+                    repo = await self._thread(self.git.sync, row)
+                    revision = await self._thread(self.git.revision, repo)
+                async with self.index_lock(slug):
+                    if self._ready(slug):
+                        await self._thread(index.refresh, self.git, repo, revision)
+            except (sqlite3.Error, OSError, GitError, ForgejoError, ContentError) as error:
+                log.warning("Search index for %s will be rebuilt by its next search (%s)", slug, type(error).__name__)
+        self._schedule_vectors(*ready)
+
+    def _schedule_vectors(self, *slugs):
+        slugs = [slug for slug in slugs if slug not in self.embedding]
+        if self.embedder is None or self.closing or not slugs:
+            return
+        self.embedding.update(slugs)
+        task = asyncio.create_task(self._embed_pages(slugs))
+        self.tasks.add(task)
+        task.add_done_callback(self.tasks.discard)
+
+    def _ready(self, slug):
+        row = self.state.wiki(slug)
+        return row is not None and row["status"] == "ready"
+
+    async def _embed_pages(self, slugs):
+        """Add missing page vectors in small batches, holding a wiki's index only to read and store them."""
+        try:
+            for slug in slugs:
+                index = SearchIndex(self.settings, slug)
+                while True:
+                    async with self.index_lock(slug):
+                        batch = (await self._thread(index.pending, self.embedder.model, BATCH)
+                                 if self._ready(slug) else [])
+                    # Sealing may finish while this waits for the index; its text must not leave the server.
+                    if not batch or not self._ready(slug):
+                        break
+                    result = await self.embedder.embed("passage", [text for _, _, text, _ in batch])
+                    if result is None:
+                        return  # A later search schedules the remaining pages.
+                    rows = [(page, oid, path, vector)
+                            for (page, oid, _, path), vector in zip(batch, result.vectors, strict=True)]
+                    async with self.index_lock(slug):
+                        if self._ready(slug):
+                            await self._thread(index.store, rows, result.model)
+        except (sqlite3.Error, OSError) as error:
+            log.warning("Page similarity update stopped (%s)", type(error).__name__)
+        finally:
+            self.embedding.difference_update(slugs)
 
     @asynccontextmanager
-    async def _indexed_read(self, subject, wiki, wait=None):
-        lock = await self._search_lock(wiki, wait)
-        try:
-            row = self.allowed(subject, wiki)
-            repo = await self._thread(self.git.sync, row)
-            revision = await self._thread(self.git.revision, repo)
-        finally:
-            lock.release()
-            self.search_slots.give()
+    async def _indexed_read(self, subject, wiki, wait=None, snapshot=None):
+        """The accepted repository state with its index held; `snapshot` reuses one read moments ago."""
+        if snapshot is None:
+            lock = await self._search_lock(wiki, wait)
+            try:
+                row = self.allowed(subject, wiki)
+                repo = await self._thread(self.git.sync, row)
+                snapshot = repo, await self._thread(self.git.revision, repo)
+            finally:
+                lock.release()
+                self.search_slots.give()
         # Indexing reads immutable accepted objects, not the mutable checkout.
         # Purge drains this lock before removing those objects. Queued readers
         # consume neither repository-lock time nor capacity for other wikis.
@@ -1640,7 +1775,7 @@ class Service(Lifecycle):
             await self.search_slots.acquire()
             try:
                 self.allowed(subject, wiki)
-                yield repo, revision
+                yield snapshot
             finally:
                 self.search_slots.give()
 
@@ -2149,7 +2284,7 @@ class Service(Lifecycle):
                 "conflicting accounts and direct citations to existing exact raw/ or reference/ file paths "
                 "(never directory/folder paths) on every changed prose "
                 "page, including output/ and wiki/index.md. Pure navigation needs no evidence citation. "
-                "Keep wiki/index.md current. Do not add, remove, rename or alter originals or extracted references. "
+                + index_rules(work) + "Do not add, remove, rename or alter originals or extracted references. "
                 "Do not edit root files, run Git, install software or access other services. "
                 "Use only complete supplied content when replacing or deleting an existing page. "
                 "Return complete edits; content:null deletes an existing supplied wiki/output page. "
@@ -2180,8 +2315,7 @@ class Service(Lifecycle):
                 "(never directory/folder paths, with or without a trailing slash; "
                 "never put folder paths like `raw/emails/` in backticks). "
                 "Create or update useful Markdown under wiki/. "
-                "Keep wiki/index.md as the map: a title, "
-                "a one-paragraph overview of what the wiki covers, then every page with a one-line summary. "
+                + index_rules(work) +
                 "Every new or changed page containing source-derived prose, including wiki/index.md and its overview, "
                 "must include a direct source citation on that page. Linking to a cited detail page does not cite "
                 "the overview. Pure navigation lists need no source citation. "
@@ -2622,6 +2756,19 @@ class Service(Lifecycle):
                             )
                             job["citation_feedback"] = str(exc)
                             job.pop("filing_request", None)
+                    if job["kind"] == "maintenance" and not await self._thread(self.git.changed, work):
+                        async with self.access_lock(job["wiki"]):
+                            if self.state.job(job_id)["status"] != "running":
+                                return
+                            self.job_allowed(job)
+                            # Nothing needed changing. Without a revision there is also nothing to undo.
+                            self.state.update_job(job_id, "completed")
+                        try:
+                            async with self.lock(job["wiki"]):
+                                await self._thread(self.git.cleanup, repo, work)
+                        except Exception:
+                            log.warning("Accepted job %s retained its working copy for cleanup", job_id)
+                        return
                     if job["kind"] == "ingest":
                         await self._thread(self.git.validate, work)
                         filed = await self._thread(
@@ -2677,7 +2824,7 @@ class Service(Lifecycle):
                     log.warning("Accepted job %s retained its working copy for cleanup", job_id)
         except asyncio.CancelledError:
             current = self.state.job(job_id)
-            if revision is None and current and current["status"] != "interrupted":
+            if revision is None and current and current["status"] not in {"interrupted", "completed"}:
                 self.state.update_job(
                     job_id,
                     "interrupted",
@@ -3596,6 +3743,7 @@ class Service(Lifecycle):
         # loop must not turn that existing finite drain into an infinite wait.
         if self.trash_task is None or self.trash_task.done():
             self.trash_task = asyncio.create_task(self.trash_loop())
+            self.refresh_task = asyncio.create_task(self._refresh_indexes())
         if self.drive.enabled:
             loops = [self.drive_loop(), self.drive_edit_loop()]
             if self.workspaces.enabled:
@@ -4464,8 +4612,7 @@ class Service(Lifecycle):
     async def shutdown(self):
         self.closing = True
         pending = tuple(self.tasks)
-        if self.trash_task is not None:
-            pending += (self.trash_task,)
+        pending += tuple(task for task in (self.trash_task, self.refresh_task) if task is not None)
         for task in pending:
             task.cancel()
         await asyncio.gather(*pending, return_exceptions=True)

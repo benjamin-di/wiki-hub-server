@@ -164,7 +164,7 @@ def test_failure_cleans_state_restores_environment_and_does_not_retry(monkeypatc
 
 
 def test_bad_actual_search_results_cannot_produce_capacity_verdict(monkeypatch):
-    monkeypatch.setattr(capacity.SearchIndex, "search", lambda *args, **kwargs: [])
+    monkeypatch.setattr(capacity.SearchIndex, "search", lambda *args, **kwargs: ([], {"sections": 0, "counts": [0]}))
     with pytest.raises(capacity.ContentError, match="unexpected accepted-content"):
         capacity.qualify(SMALL)
 
@@ -172,7 +172,7 @@ def test_bad_actual_search_results_cannot_produce_capacity_verdict(monkeypatch):
 def test_query_stats_use_nearest_rank_p95_and_record_actual_fallback_mode(monkeypatch):
     # A recorded mode comes from production fallback(), not a presumed memory/scan label.
     profile = replace(SMALL, documents=1, result_limit=1)
-    index = type("Index", (), {"fallback": lambda *args: ([], [], "scan")})()
+    index = type("Index", (), {"fallback": lambda *args: (([], {"sections": 0, "counts": [0]}), "scan")})()
     monkeypatch.setattr(capacity, "query_case", lambda *args: ("missingtoken", 0, None, "miss"))
     counter = iter(range(20))
 

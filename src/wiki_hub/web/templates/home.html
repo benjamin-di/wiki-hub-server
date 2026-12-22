@@ -43,6 +43,7 @@
     <div class="wiki-info">
       <a class="wiki-title" href="/wikis/{{ wiki.slug }}">{{ wiki.label }}</a>
       <p class="muted small">{{ 'Owned by you · shared with ' ~ wiki.shared_count if wiki.is_owner else 'Shared by ' ~ wiki.owner.name }}{% if wiki.archived %} · Content is sealed{% endif %}</p>
+      {% if wiki.description %}<p class="small">{{ wiki.description }}</p>{% endif %}
     </div>
     <span class="pill">{{ 'Owner' if wiki.is_owner else labels[wiki.role] }}</span>
     {% if wiki.status != 'ready' %}<span class="pill {{ 'pill-warning' if wiki.status in ['initializing', 'importing', 'archiving', 'reopening'] else '' }}">{{ wiki.state_label }}</span>{% endif %}

@@ -1,20 +1,14 @@
 {
   "schema": 1,
-  "version": "7.0.0",
+  "version": "7.1.2",
   "state": {
     "change": "none",
-    "from": "wiki-hub-6.0-named-intake-bundles-and-drive-journal",
-    "to": "wiki-hub-6.0-named-intake-bundles-and-drive-journal"
+    "from": "wiki-hub-7.1-wiki-descriptions",
+    "to": "wiki-hub-7.1-wiki-descriptions"
   },
   "configuration": {
-    "change": "incompatible",
-    "from": "wiki-hub-5.0-hosted-broker-admission-readiness-storage",
-    "to": "wiki-hub-7.0-explicit-reader-model-config",
-    "notes": "wiki-reader requires WIKI_READER_MODEL and no longer reads a default API key file unless WIKI_READER_MODEL_KEY_FILE is set. State format is unchanged; deployments that set both variables explicitly can roll back to 6.15.1 without state changes."
-  },
-  "backup": {
-    "required": true,
-    "adapter": "wiki-hub",
-    "consistency": "quiesced"
+    "change": "none",
+    "from": "wiki-hub-7.0-explicit-reader-model-config",
+    "to": "wiki-hub-7.0-explicit-reader-model-config"
   }
 }

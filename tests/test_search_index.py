@@ -7,20 +7,23 @@ import pytest
 from test_gitstore import remote_edit
 
 from wiki_hub.gitstore import GitError
-from wiki_hub.search import SearchIndex
+from wiki_hub.search import Query, SearchIndex, merge
 from wiki_hub.service import Denied
 
 
-def test_search_memory_does_not_grow_with_all_matching_bodies():
-    from wiki_hub.search import DOCUMENTS, Query
+def found(db, text, limit=10):
+    query = Query(text)
+    return merge({"wiki": SearchIndex.select(db, "a" * 40, query, limit)}, query, limit)[1]
 
+
+def test_search_memory_does_not_grow_with_all_matching_bodies():
     text = "# Source\nneedle\n" + "Quiet synthetic source. " * 5000
     with sqlite3.connect(":memory:") as db:
-        db.execute(DOCUMENTS)
+        SearchIndex.create(db)
         SearchIndex.populate(db, ((f"reference/source-{n:02}.txt", text) for n in range(30)))
         tracemalloc.start()
         try:
-            results = SearchIndex.select(db, "a" * 40, Query("needle"), 30)
+            results = found(db, "needle", 30)
             _, peak = tracemalloc.get_traced_memory()
         finally:
             tracemalloc.stop()
@@ -119,7 +122,7 @@ async def test_batch_index_preserves_utf8_and_unusual_git_filenames(service):
 
 
 def test_wiki_pages_outrank_reference_files_and_index_frontmatter():
-    from wiki_hub.search import DOCUMENTS, Query, frontmatter, outline, title
+    from wiki_hub.search import frontmatter, outline, title
 
     entity = (
         "---\n"
@@ -152,13 +155,13 @@ def test_wiki_pages_outrank_reference_files_and_index_frontmatter():
     assert outline(entity) == [{"line": 10, "level": 1, "heading": "Dr. Clara Vance"}]
 
     with sqlite3.connect(":memory:") as db:
-        db.execute(DOCUMENTS)
+        SearchIndex.create(db)
         SearchIndex.populate(db, [
             ("reference/backfill-0001.txt", dump),
             ("wiki/notes.md", mention),
             ("wiki/entities/dr-clara-vance.md", entity),
         ])
-        hits = SearchIndex.select(db, "a" * 40, Query("vance"), 10)
+        hits = found(db, "vance", 10)
         assert [h["path"] for h in hits] == [
             "wiki/entities/dr-clara-vance.md",
             "wiki/notes.md",
@@ -171,7 +174,7 @@ def test_wiki_pages_outrank_reference_files_and_index_frontmatter():
         assert "Synthetic dental specialist" in top["snippet"]
 
         # Frontmatter-only tag match still returns the opening prose instead of YAML metadata.
-        tag_hits = SearchIndex.select(db, "a" * 40, Query("orthodontics"), 10)
+        tag_hits = found(db, "orthodontics", 10)
         assert [h["path"] for h in tag_hits] == ["wiki/entities/dr-clara-vance.md"]
         assert tag_hits[0]["match_line"] == 10
         assert not tag_hits[0]["snippet"].lstrip().startswith("---")
@@ -222,7 +225,7 @@ async def test_cross_wiki_search_ranks_curated_wiki_pages_ahead_of_reference_dum
 
 
 def test_frontmatter_unicode_line_separators_keep_body_start_aligned():
-    from wiki_hub.search import DOCUMENTS, Query, frontmatter, outline, title
+    from wiki_hub.search import frontmatter, outline, title
 
     doc = (
         "---\n"
@@ -241,9 +244,9 @@ def test_frontmatter_unicode_line_separators_keep_body_start_aligned():
     assert title("wiki/page.md", untitled) == "Actual body first line"
 
     with sqlite3.connect(":memory:") as db:
-        db.execute(DOCUMENTS)
+        SearchIndex.create(db)
         SearchIndex.populate(db, [("wiki/page.md", doc)])
-        hits = SearchIndex.select(db, "a" * 40, Query("heading"), 10)
+        hits = found(db, "heading", 10)
         assert len(hits) == 1
         assert hits[0]["match_line"] == 4
 

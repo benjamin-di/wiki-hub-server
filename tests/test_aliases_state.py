@@ -261,8 +261,8 @@ def test_backfill_interruption_rolls_back_entire_alias_schema(tmp_path, monkeypa
         assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='wiki_names'").fetchone()
         columns = {row[1] for row in db.execute('PRAGMA table_info(wikis)')}
         assert columns == {'slug', 'title', 'owner', 'repo_owner', 'repo_id', 'status', 'created',
-                           'previous_status', 'purge_at', 'trash_sealed'}
-        expected = ('atlas', 'Exact', 'owner', 'storage', 1, 'ready', 'date', None, None, 0)
+                           'previous_status', 'purge_at', 'trash_sealed', 'description'}
+        expected = ('atlas', 'Exact', 'owner', 'storage', 1, 'ready', 'date', None, None, 0, '')
         assert db.execute('SELECT * FROM wikis').fetchone() == expected
     assert State(tmp_path).resolve_name('atlas') == 'atlas'
 

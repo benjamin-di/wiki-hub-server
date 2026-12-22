@@ -2,6 +2,56 @@
 
 All notable changes are recorded here. This project follows Semantic Versioning.
 
+## [7.1.2] - 2026-12-23
+
+### Changed
+
+- The public release now includes 7.1. It carries everything listed under 7.1.0 and 7.1.1; the application is the same as 7.1.1.
+
+### Upgrade
+
+- Action required: none.
+- Rollback: compatible with `7.1.1`, `7.1.0` and `7.0.0`.
+
+## [7.1.1] - 2026-12-22
+
+### Fixed
+
+- `wiki-embedder` starts in the released image. In 7.1.0 its bundled model could not be read by the service user; search matched words only. Allow the service 1 GiB of memory.
+- The image turns off ONNX Runtime's usage reporting to its vendor (`ORT_DISABLE_TELEMETRY=1`). The runtime was already part of document extraction. Installations outside the image should set the same variable.
+- A quoted phrase longer than 24 words keeps symbols such as emoji where it is shortened.
+
+### Upgrade
+
+- Action required: none.
+- Rollback: compatible with `7.1.0` and `7.0.0`.
+
+## [7.1.0] - 2026-12-22
+
+### Changed
+
+- Search ranks pages by their best matching section and weighs each term by how rare it is across all wikis the caller can read, so a short, relevant page is no longer buried by long ones or by another wiki. Question words are ignored beside real terms, one complete match no longer hides partial matches elsewhere, and index, log and `wiki/archive/` pages rank low.
+- Quoted phrases are required in every result unless no page has them. Chinese and Japanese text matches without spaces.
+- After a change, only files whose content changed are indexed again.
+- `wiki_pages` stops near 20,000 characters, continues with `start`, and lists one folder with `folder`. Session tools are listed only when the server offers hosted sessions.
+- The ingest worker is told to keep `wiki/index.md` a short map of main pages, without news or change notes, and not to read an index over 64 KB whole or add to it.
+
+### Added
+
+- Search by meaning: the optional `wiki-embedder` service runs a small multilingual model locally, so a question can find a page that uses other words or another language. Set `WIKI_EMBEDDER_URL` to enable it; without it, or while it is stopped, search matches words. See `docs/search.md`.
+- Wiki descriptions: a Manager can say what a wiki covers in its settings page, with `wiki settings WIKI --description TEXT`, or through `POST /api/wikis/{slug}/settings`. People and assistants see it in the wiki list. Without one, the list still shows the opening of the index page. A new wiki's purpose becomes its description.
+- Search hits name the question's terms their page lacks in `missing`, and `match` can be `similar` when results are only close in meaning.
+
+### Fixed
+
+- A maintenance run that finds nothing to change now completes with a note instead of failing.
+- Long YAML front matter no longer turns `---` into a page's title or hides its tags, long headings in results are cut to 200 characters, and a match deep inside a long line is shown.
+
+### Upgrade
+
+- Action required: none from `7.0.0`. Supported starting points are `6.0.0` through `7.0.0` (`5.x` deployments must upgrade through `6.x` first). Coming from `6.x`, a deployment that runs `wiki-reader` must first set `WIKI_READER_MODEL`, and `WIKI_READER_MODEL_KEY_FILE` if its model gateway needs an API key. Search indexes are rebuilt in the background after the first start; a search may wait for its wiki's rebuild. Deployments outside the container image need SQLite 3.43 or later. To enable search by meaning, run the new `wiki-embedder` entrypoint on a private network shared only with the server and set `WIKI_EMBEDDER_URL`.
+- Rollback: compatible with `7.0.0`. The older version rebuilds its own search indexes and ignores saved descriptions.
+
 ## [7.0.0] - 2026-12-21
 
 ### Changed

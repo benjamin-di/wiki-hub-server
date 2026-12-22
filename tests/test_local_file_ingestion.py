@@ -141,7 +141,8 @@ def test_scoped_agent_files_an_outside_original_and_proves_the_accepted_evidence
     assert [(j["id"], j["revision"]) for j in listing["jobs"]] == [(job["id"], revision)]
 
     code, found, _ = wiki(capsys, "search", "starter", PHRASE)
-    assert code == 0 and all(not hit["path"].startswith("wiki/") for hit in found["results"])
+    assert code == 0 and all(
+        hit.get("missing") or not hit["path"].startswith("wiki/") for hit in found["results"])
     reference = next(hit["path"] for hit in found["results"] if hit["path"].startswith("reference/"))
     code, index, _ = wiki(capsys, "read", "starter", "wiki/index.md", "--revision", revision)
     assert code == 0

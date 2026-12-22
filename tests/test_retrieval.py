@@ -50,11 +50,18 @@ async def handbook(service, slug="handbook"):
 
 def test_query_compiles_terms_phrases_and_exclusions_without_operators():
     query = Query('aisle "long flights" -window NEAR( DEC-0054 a')
-    assert query.fts() == ('("aisle"* AND "long flights" AND "NEAR("* AND "DEC-0054" AND "a") NOT ("window")')
-    assert query.fts(any_term=True).startswith('("aisle"* OR "long flights" OR')
+    # A filler word such as "a" is ignored beside real terms, but still searchable on its own.
+    assert [query.expression(*clause) for clause in query.include] == [
+        '"aisle"*', '"long flights"', '"NEAR("*', '"DEC-0054"']
+    assert query.required == {1}
+    assert [query.expression(*clause, prefix=False) for clause in query.exclude] == ['"window"']
     assert not Query("-only -negative").include
-    assert Query('"unbalanced').fts() == '"""unbalanced"*'
-    assert Query('say"hi').fts() == '"say""hi"'
+    for text, expression in (('"unbalanced', '"""unbalanced"*'), ('say"hi', '"say""hi"'), ("the", '"the"')):
+        parsed = Query(text)
+        assert [parsed.expression(*clause) for clause in parsed.include] == [expression]
+    # Unspaced scripts match by overlapping character pairs; a quoted run stays whole.
+    assert [clause[0] for clause in Query("東京駅 bar").include] == ["東京", "京駅", "bar"]
+    assert [clause[1] for clause in Query('"東京駅"').include] == [["東", "京", "駅"]]
 
 
 def test_outline_ignores_fenced_headings_and_summary_reads_the_overview():
@@ -70,7 +77,7 @@ def test_outline_ignores_fenced_headings_and_summary_reads_the_overview():
     assert summary("---\ntitle: Incomplete metadata\n") == ""
 
 
-async def test_search_requires_all_terms_stems_and_falls_back_to_any(service):
+async def test_search_ranks_complete_matches_first_and_names_missing_terms(service):
     revision = await handbook(service)
     result = await service.search("owner", "handbook", "vegetarian flying")
     assert result["match"] == "all" and result["revision"] == revision
@@ -78,9 +85,13 @@ async def test_search_requires_all_terms_stems_and_falls_back_to_any(service):
     assert (hit["wiki"], hit["path"], hit["heading"]) == ("handbook", "wiki/travel.md", "Meals")
     assert hit["match_line"] == 9 and "vegetarian" in hit["snippet"] and hit["revision"] == revision
     stemmed = await service.search("owner", "handbook", "flight seats")
-    assert [h["path"] for h in stemmed["results"]] == ["wiki/travel.md"]
+    assert stemmed["results"][0]["path"] == "wiki/travel.md" and "missing" not in stemmed["results"][0]
+    assert all(h["missing"] for h in stemmed["results"][1:])
+    question = await service.search("owner", "handbook", "what are the vegetarian meals when I am flying?")
+    assert question["match"] == "all" and question["results"][0]["heading"] == "Meals"
     loose = await service.search("owner", "handbook", "passport submarine")
     assert loose["match"] == "any" and [h["path"] for h in loose["results"]] == ["wiki/passport.md"]
+    assert loose["results"][0]["missing"] == ["submarine"]
     assert (await service.search("owner", "handbook", "travel -vegetarian"))["results"][0]["path"] != "wiki/travel.md"
     phrase = await service.search("owner", "handbook", '"tourist visa"')
     assert [h["path"] for h in phrase["results"]] == ["reference/visa.txt"]
@@ -596,8 +607,7 @@ async def test_corrupt_index_fallback_preserves_identifier_prefix_matches(servic
 
 def test_identifier_passage_points_to_the_matching_record():
     text = "# Records\n\nrecord000999 is unrelated.\n\nrecord000123 is the requested record.\n"
-    hit = Query("record000123").passage("wiki/records.md", "a" * 40, text, 1)
-    assert hit["match_line"] == 5
+    assert Query("record000123").scan_line(text) == 5
 
 
 async def test_fetch_queue_does_not_consume_another_searchs_wiki_lock_budget(service, monkeypatch):

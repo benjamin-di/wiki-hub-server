@@ -19,7 +19,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from .gitstore import ContentError, GitError, GitStore
-from .search import Query, SearchIndex
+from .search import Query, SearchIndex, merge
 
 # Safety ceilings, not supported operating sizes or owner-selected targets.
 MAX_CORPUS_BYTES = 16 * 1024 * 1024
@@ -135,11 +135,13 @@ def queries(index, git, repo, revision, profile, count, fallback=False):
         def execute(text=text):
             query = Query(text)
             if fallback:
-                hits, loose, mode = index.fallback(git, repo, revision, query, profile.result_limit)
-                if loose:
-                    raise ContentError("Synthetic query unexpectedly used loose matching")
-                return hits, mode
-            return index.search(git, repo, revision, query, profile.result_limit), "disk"
+                outcome, mode = index.fallback(git, repo, revision, query, profile.result_limit)
+            else:
+                outcome, mode = index.search(git, repo, revision, query, profile.result_limit), "disk"
+            match, hits = merge({"synthetic": outcome}, query, profile.result_limit)
+            if match != "all":
+                raise ContentError("Synthetic query unexpectedly used partial matching")
+            return hits, mode
 
         (hits, mode), elapsed = timed(execute)
         if (len(hits) != expected or any(hit["revision"] != revision for hit in hits)
@@ -194,7 +196,7 @@ def measure(root, profile):
     def build():
         db = index.connect(git, repo, revision)
         try:
-            return db.execute("SELECT count(*) FROM documents").fetchone()[0]
+            return db.execute("SELECT count(*) FROM pages").fetchone()[0]
         finally:
             db.close()
 

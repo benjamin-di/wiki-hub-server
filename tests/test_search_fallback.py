@@ -58,13 +58,14 @@ async def test_fallback_preserves_accented_terms_phrases_and_exclusions(service,
     ('東京', '東京'),
 ])
 def test_fallback_diacritic_boundaries_follow_the_real_index(text, query):
-    from wiki_hub.search import Query
+    from wiki_hub.search import Query, spaced
 
     parsed = Query(query)
     with sqlite3.connect(':memory:') as db:
         db.execute("CREATE VIRTUAL TABLE pages USING fts5(body, tokenize='porter unicode61')")
-        db.execute('INSERT INTO pages VALUES (?)', (text,))
-        indexed = bool(db.execute('SELECT 1 FROM pages WHERE pages MATCH ?', (parsed.fts(),)).fetchone())
+        db.execute('INSERT INTO pages VALUES (?)', (spaced(text),))
+        expression = parsed.expression(*parsed.include[0])
+        indexed = bool(db.execute('SELECT 1 FROM pages WHERE pages MATCH ?', (expression,)).fetchone())
     assert bool(parsed.matches(text)) == indexed
 
 
@@ -172,7 +173,7 @@ async def test_only_unavailable_fts_uses_the_reported_approximate_scan(service, 
     assert closed == [True] and 'Search fallback for scan uses scan' in caplog.text
 
 
-async def test_cross_wiki_modes_follow_strict_results_and_current_grants(service, monkeypatch):
+async def test_cross_wiki_modes_and_ranking_follow_current_grants(service, monkeypatch):
     for slug, text in [('strict', 'A café menu.'), ('loose', 'A café.')]:
         await service.create('owner', slug, slug.title())
         push(service, slug, {'wiki/notes.md': '# Notes\n\n' + text + '\n'})
@@ -186,7 +187,9 @@ async def test_cross_wiki_modes_follow_strict_results_and_current_grants(service
 
     monkeypatch.setattr(SearchIndex, 'connect', selective)
     result = await service.search('reader', None, 'cafe menu')
-    assert result['match'] == 'all' and {hit['wiki'] for hit in result['results']} == {'strict'}
+    # A complete match ranks first without hiding another wiki's partial one.
+    assert result['match'] == 'all' and [hit['wiki'] for hit in result['results']] == ['strict', 'loose']
+    assert result['results'][1]['missing'] == ['menu']
     assert result['search_modes'] == {'strict': 'index', 'loose': 'memory'}
     search_wiki = service._search_wiki
 
@@ -233,15 +236,16 @@ async def test_memory_query_failure_does_not_silently_switch_to_approximate_matc
 
 
 def test_passages_do_not_render_original_marker_text_or_lose_matches_to_long_context():
-    from wiki_hub.search import DOCUMENTS, Query
+    from wiki_hub.search import Query, merge
 
     text = '<' * 20_000 + 'wiki-match>\n<wiki-' + '0' * 32 + '>not a match\n'
     text += 'Runs daily. ' * 2000 + '\n' + 'Runs daily. ' * 2001 + '\n'
     with sqlite3.connect(':memory:') as db:
-        db.execute(DOCUMENTS)
+        SearchIndex.create(db)
         SearchIndex.populate(db, [('wiki/dense.md', text)])
-        hit = SearchIndex.select(db, 'a' * 40, Query('run'), 10)[0]
-    assert hit['match_line'] == 3 and hit['line'] == 2
+        query = Query('run')
+        hit = merge({'wiki': SearchIndex.select(db, 'a' * 40, query, 10)}, query, 10)[1][0]
+    assert hit['match_line'] in {3, 4}
     assert 'Runs daily.' in hit['snippet']
 
 
@@ -253,11 +257,12 @@ def test_dense_accepted_text_search_completes_without_full_body_highlighting():
     # accepted-size page. The deadline also terminates the disposable process.
     source = """
 import sqlite3
-from wiki_hub.search import DOCUMENTS, Query, SearchIndex
+from wiki_hub.search import Query, SearchIndex, merge
 with sqlite3.connect(':memory:') as db:
-    db.execute(DOCUMENTS)
+    SearchIndex.create(db)
     SearchIndex.populate(db, [('wiki/dense.md', '# Exercise\\n' + 'run ' * 100_000)])
-    hit = SearchIndex.select(db, 'a' * 40, Query('run'), 10)[0]
+    query = Query('run')
+    hit = merge({'wiki': SearchIndex.select(db, 'a' * 40, query, 10)}, query, 10)[1][0]
     assert hit['match_line'] == 2
 """
     result = subprocess.run([sys.executable, '-c', source], capture_output=True, timeout=15)

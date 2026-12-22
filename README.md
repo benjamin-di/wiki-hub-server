@@ -29,6 +29,7 @@ preserves originals and shows the job's outcome. Optional examples stay in Help.
 - [Model worker](docs/ingest-runner.md): bring a compatible model endpoint or use
   an existing trusted sandbox.
 - [Operations](docs/operations.md): consistent backup, populated restore and upgrades.
+- [Search](docs/search.md): how results are ranked, optional search by meaning, and how to test quality.
 - [Document reader](docs/reader.md): optional internal service that reads photographed
   receipts and statements verbatim with a model.
 - [Security](SECURITY.md) and [contributing](CONTRIBUTING.md).
@@ -278,6 +279,10 @@ The optional [document reader](docs/reader.md) (`wiki-reader`) takes `WIKI_READE
 `WIKI_READER_MODEL_BASE_URL`, `WIKI_READER_MODEL` (required), `WIKI_READER_MODEL_KEY_FILE`
 (optional API key file), `WIKI_READER_TOKENS_FILE` (caller tokens),
 `WIKI_READER_MAX_INFLIGHT` (default `2`) and `WIKI_READER_PORT` (default `8300`).
+
+The optional [similarity service](docs/search.md#search-by-meaning) (`wiki-embedder`) takes
+`WIKI_EMBEDDER_PORT` (default `8400`), `WIKI_EMBEDDER_THREADS` (default `4`) and
+`WIKI_EMBEDDER_MODEL_DIR`; point the server at it with `WIKI_EMBEDDER_URL`.
 
 `/health` reports process availability; it does not prove provider access or model
 quality. After deployment, check login, Git/LFS, a real ingest, source-backed retrieval,

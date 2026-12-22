@@ -847,12 +847,17 @@ class GitStore:
 
     def blobs(self, repo, revision="HEAD"):
         """File paths only: submodule entries have no content to read."""
+        return [path for path, _ in self.blob_ids(repo, revision)]
+
+    def blob_ids(self, repo, revision="HEAD"):
+        """Each file path with its Git blob, which changes exactly when the file's bytes do."""
         result = []
         for entry in self.run(repo, "ls-tree", "-r", "-z", revision).split(b"\0"):
             if entry:
                 meta, path = entry.split(b"\t", 1)
-                if meta.split()[1] == b"blob":
-                    result.append(path.decode(errors="surrogateescape"))
+                _, kind, oid = meta.split()
+                if kind == b"blob":
+                    result.append((path.decode(errors="surrogateescape"), oid.decode()))
         return result
 
     def accepted_revision(self, repo, revision=None):
@@ -5125,6 +5130,10 @@ class GitStore:
         changed += self.run(work, "ls-files", "-o", "--exclude-standard", "-z").split(b"\0")
         targets = sorted({os.fsdecode(path) for path in changed if path.startswith((b"wiki/", b"output/"))})
         rewrite_references(work, paths, moves, targets=targets)
+
+    def changed(self, work):
+        """Whether a working copy differs from its commit in any way, including untracked files."""
+        return bool(self.run(work, "status", "--porcelain", "-z", "--untracked-files=all"))
 
     def publish(self, wiki, repo, work, base, subject, job_id, prepared=None, *, client_id=None,
                 require_evidence=False, new_references_only=False):

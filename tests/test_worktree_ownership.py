@@ -4183,7 +4183,9 @@ def test_empty_only_race_cleanup_interrupt_former_root_sentinel_and_per_wiki_pk(
         assert store.prune_stale_worktree_metadata(slug, {"nogen-admin-incarn"}) == []
         with pytest.raises(
             ContentError,
-            match="Dangling Git worktree registration is missing without identity proof|relocated to a nested path",
+            # A recycled inode number can also match an older record, which is refused just the same.
+            match="Dangling Git worktree registration is missing without identity proof|relocated to a nested path"
+                  "|cannot be verified without inode generation",
         ):
             store.purge_worktrees(slug, clear_identities=False)
         assert not store._purge_phase_done(slug) and (dest_nb / "partial.txt").is_file()

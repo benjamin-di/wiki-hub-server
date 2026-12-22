@@ -239,3 +239,59 @@ async def test_page_listings_and_searches_share_the_same_memory_capacity(service
     assert peak == 3 and all(result["files"] for result in results[:4])
     assert set(results[-1]["revisions"]) == {f"book-{number}" for number in range(4)}
     assert not results[-1].get("unavailable")
+
+
+@pytest.mark.parametrize("loss", ["revoke", "archive", "failure"])
+async def test_a_wiki_lost_during_a_search_leaves_no_trace_in_the_ranking(service, monkeypatch, loss):
+    """The large wiki makes "orchid" common everywhere, which changes which small page is best."""
+    for slug, files in (("small", {**{f"wiki/orchid-{n}.md": "# Plant\n\norchid\n" for n in range(11)},
+                                   **{f"wiki/daisy-{n}.md": "# Plant\n\ndaisy\n" for n in range(14)}}),
+                        ("large", {"wiki/orchids.md": "".join(f"## Bed {n}\n\norchid\n\n" for n in range(200))})):
+        await service.create("owner", slug, slug.title())
+        push(service, slug, files)
+        await service.share("owner", slug, "reader", "read")
+
+    async def first():
+        result = await service.search("reader", None, "orchid daisy", 1)
+        return [hit["path"][:10] for hit in result["results"]], set(result["revisions"])
+
+    assert await first() == (["wiki/daisy"], {"small", "large"})
+    search_wiki, calls = service._search_wiki, []
+
+    async def lost(subject, wiki, *args):
+        calls.append(wiki)
+        if wiki == "large":
+            if loss == "revoke":
+                await service.share("owner", "large", "reader", "none")
+            elif loss == "archive":
+                await service.archive("owner", "large", True)
+            else:
+                raise TimeoutError
+        return await search_wiki(subject, wiki, *args)
+
+    monkeypatch.setattr(service, "_search_wiki", lost)
+    during = await first()
+    monkeypatch.setattr(service, "_search_wiki", search_wiki)
+    assert during == (["wiki/orchi"], {"small"}) and calls.count("small") == 2
+    if loss != "failure":
+        assert during == await first()
+
+
+async def test_ranking_is_the_same_when_one_wiki_counts_or_searches_without_its_index(service, monkeypatch):
+    for slug, files in (("small", {**{f"wiki/orchid-{n}.md": "# Plant\n\norchid\n" for n in range(11)},
+                                   **{f"wiki/daisy-{n}.md": "# Plant\n\ndaisy\n" for n in range(14)}}),
+                        ("large", {"wiki/orchids.md": "".join(f"## Bed {n}\n\norchid\n\n" for n in range(200))})):
+        await service.create("owner", slug, slug.title())
+        push(service, slug, files)
+    expected = (await service.search("owner", None, "orchid daisy", 1))["results"]
+    connect = SearchIndex.connect
+    for broken in ("small", "large"):
+        def failing(index, *args, broken=broken):
+            if index.path.stem == broken:
+                raise OSError("Synthetic cache failure")
+            return connect(index, *args)
+
+        monkeypatch.setattr(SearchIndex, "connect", failing)
+        result = await service.search("owner", None, "orchid daisy", 1)
+        assert result["results"] == expected and result["search_modes"][broken] == "memory"
+        monkeypatch.setattr(SearchIndex, "connect", connect)

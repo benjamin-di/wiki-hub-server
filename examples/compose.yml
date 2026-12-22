@@ -66,12 +66,14 @@ services:
       FORGEJO_PASSWORD: ${FORGEJO_PASSWORD:?generate the system Git password}
       WIKI_INGEST_URL: http://runner:8100
       WIKI_EXTRACTION_URL: http://extractor:8200
+      # Remove this line and the embedder service to match words only.
+      WIKI_EMBEDDER_URL: http://embedder:8400
       WIKI_STATE_DIR: /data
       WIKI_WORKSPACE_DIR: /workspaces
     volumes: [app:/data, workspaces:/workspaces]
     tmpfs: ["/tmp:rw,nosuid,nodev,size=128m,uid=1001,gid=1001,mode=1777"]
     ports: [127.0.0.1:8000:8000]
-    networks: [backend, jobs, extraction, edge]
+    networks: [backend, jobs, extraction, embedding, edge]
     depends_on:
       git: {condition: service_healthy}
       id: {condition: service_healthy}
@@ -101,6 +103,23 @@ services:
     networks: [extraction]
     healthcheck:
       test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8200/health', timeout=4)"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 2s
+
+  embedder:
+    <<: *common
+    image: ${WIKI_HUB_IMAGE:-wiki-hub-local}
+    entrypoint: [wiki-embedder]
+    init: true
+    user: "1001:1001"
+    mem_limit: 1g
+    pids_limit: 64
+    networks: [embedding]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8400/health', timeout=4)"]
       interval: 60s
       timeout: 5s
       retries: 3
@@ -235,6 +254,7 @@ networks:
   backend: {internal: true}
   jobs: {internal: true}
   extraction: {internal: true}
+  embedding: {internal: true}
   edge: {}
   models: {}
 

@@ -40,7 +40,8 @@ Callers send `Authorization: Bearer <token>`. The token, a declared
 `Content-Length` over 48 MiB and the in-flight limit are checked before the
 body is read: `401 {"error": "unauthorized"}`, `413 {"error": "too_large"}`
 and `429 {"error": "busy"}`. A body without a length is read up to the same
-48 MiB. The request body and decoded file are released once the file is handed
+48 MiB, and one that has not arrived within 60 seconds gets
+`408 {"error": "timeout"}`. The request body and decoded file are released once the file is handed
 to the extraction service, before the model call.
 
 `POST /v1/read` takes `{"filename", "mime_type", "content_base64"}` (at most

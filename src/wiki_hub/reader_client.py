@@ -19,6 +19,7 @@ import base64
 import logging
 import mimetypes
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -188,8 +189,14 @@ class ReaderClient:
         except (OSError, UnicodeDecodeError):
             return ""
 
-    async def read_document(self, data: bytes, filename: str) -> ReaderOutcome | None:
-        """Offer one file to ``wiki-reader``; return ``ReaderOutcome`` on a valid model reading, else ``None``."""
+    async def read_document(
+        self, data: bytes, filename: str, *, before_send: Callable[[], object] = lambda: None
+    ) -> ReaderOutcome | None:
+        """Offer one file to ``wiki-reader``; return ``ReaderOutcome`` on a valid model reading, else ``None``.
+
+        ``before_send`` runs ahead of each request that carries the file and may raise to stop it.
+        Log messages never contain the filename.
+        """
         if not self.url or not is_reader_candidate(filename, data):
             return None
         token = self._read_token()
@@ -202,13 +209,14 @@ class ReaderClient:
             "content_base64": base64.b64encode(data).decode("ascii"),
         }
         headers = {"Authorization": f"Bearer {token}"}
+        before_send()
         try:
             async with httpx.AsyncClient(
                 transport=self._transport, timeout=_READ_TIMEOUT, trust_env=False, follow_redirects=False
             ) as client:
                 resp = await client.post(f"{self.url}/v1/read", json=body, headers=headers)
         except httpx.HTTPError as exc:
-            log.warning("Document reader /v1/read request failed for %s; falling back to OCR: %s", filename, exc)
+            log.warning("Document reader /v1/read request failed (%s); falling back to OCR", type(exc).__name__)
             return None
 
         if resp.status_code == 401:
@@ -217,13 +225,13 @@ class ReaderClient:
                 log.warning("Document reader refused wiki-hub caller token (401); check WIKI_READER_TOKEN_FILE")
             return None
         if resp.status_code != 200:
-            log.info("Document reader /v1/read returned %d for %s; falling back to OCR", resp.status_code, filename)
+            log.info("Document reader /v1/read returned %d; falling back to OCR", resp.status_code)
             return None
 
         try:
             payload = resp.json()
         except ValueError:
-            log.warning("Document reader /v1/read returned non-JSON for %s; falling back to OCR", filename)
+            log.warning("Document reader /v1/read returned non-JSON; falling back to OCR")
             return None
 
         validated = validate_reader_payload(payload)
@@ -231,7 +239,8 @@ class ReaderClient:
             return None
         markdown, reading = validated
 
-        clean_pdf = await self._render_clean_pdf(body, reading, headers, filename)
+        before_send()
+        clean_pdf = await self._render_clean_pdf(body, reading, headers)
         return ReaderOutcome(markdown=markdown, reading=reading, clean_pdf=clean_pdf)
 
     async def _render_clean_pdf(
@@ -239,7 +248,6 @@ class ReaderClient:
         file_body: dict[str, Any],
         reading: dict[str, Any],
         headers: dict[str, str],
-        filename: str,
     ) -> bytes | None:
         try:
             async with httpx.AsyncClient(
@@ -251,17 +259,17 @@ class ReaderClient:
                     headers=headers,
                 )
         except httpx.HTTPError as exc:
-            log.warning("Document reader /v1/clean failed for %s; keeping transcription without clean PDF: %s",
-                        filename, exc)
+            log.warning("Document reader /v1/clean failed (%s); keeping transcription without clean PDF",
+                        type(exc).__name__)
             return None
 
         if resp.status_code != 200:
-            log.info("Document reader /v1/clean returned %d for %s; keeping transcription without clean PDF",
-                     resp.status_code, filename)
+            log.info("Document reader /v1/clean returned %d; keeping transcription without clean PDF",
+                     resp.status_code)
             return None
 
         pdf_bytes = resp.content
         if not pdf_bytes.startswith(b"%PDF-") or len(pdf_bytes) > MAX_CLEAN_PDF_BYTES:
-            log.warning("Document reader /v1/clean returned invalid or oversized PDF for %s; discarding", filename)
+            log.warning("Document reader /v1/clean returned invalid or oversized PDF; discarding")
             return None
         return pdf_bytes

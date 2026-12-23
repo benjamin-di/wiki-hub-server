@@ -547,3 +547,20 @@ async def test_the_structure_cap_counts_every_bracket(reader, monkeypatch):
     async with client:
         response = await client.post("/v1/read", content=zeros, headers={"content-type": "application/json"})
     assert response.status_code == 400
+
+
+async def test_a_stalled_upload_gives_its_slot_back(tmp_path, monkeypatch):
+    from wiki_hub import reader as reader_module
+
+    monkeypatch.setattr(reader_module, "BODY_TIMEOUT_SECONDS", 0.05)
+    client, extractor, _model = unreachable_reader(tmp_path, token_file(tmp_path), max_inflight=1)
+
+    async def stalled():
+        yield b"{"
+        await asyncio.sleep(30)
+
+    async with client:
+        first = await asyncio.wait_for(client.post("/v1/read", content=stalled(), headers=AUTH), 10)
+        second = await client.post("/v1/read", content=b"{}", headers=AUTH)
+    assert first.status_code == 408 and first.json() == {"error": "timeout"}
+    assert second.status_code == 400 and extractor.calls == []

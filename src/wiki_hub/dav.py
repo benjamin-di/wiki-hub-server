@@ -1196,6 +1196,12 @@ class WikiDav:
         async with self.service.lock(resolved):
             return await self._wiki_snapshot_locked(caller, resolved, force_sync=force_sync)
 
+    def _authorized_wiki(self, caller: str, name: str, minimum: str = "read") -> str:
+        """Resolve and authorize in one step, so a private name is answered like a missing one."""
+        resolved = self.service.resolve_wiki(name)
+        self.service.allowed(caller, resolved, minimum)
+        return resolved
+
     def _role_for(self, caller: str, wiki_row: dict) -> str:
         if wiki_row["owner"] == caller:
             return "admin"
@@ -1973,7 +1979,7 @@ class WikiDav:
         top = rel_path.split("/", 1)[0]
         if top == "reference":
             raise DavForbidden("Cannot create folders under reference/.")
-        resolved = self.service.resolve_wiki(slug)
+        resolved = self._authorized_wiki(caller, slug)
         async with self.service.lock(resolved):
             snap = await self._wiki_snapshot_locked(caller, resolved, force_sync=True)
             if top in ("wiki", "output"):
@@ -2011,7 +2017,7 @@ class WikiDav:
         top = rel_path.split("/", 1)[0]
         if "/" not in rel_path or top == "reference":
             raise DavForbidden("This path cannot be deleted.")
-        resolved = self.service.resolve_wiki(slug)
+        resolved = self._authorized_wiki(caller, slug)
 
         if top == "raw":
             async with self._drop_lock(caller, resolved):
@@ -2136,9 +2142,8 @@ class WikiDav:
         if dst_rel.startswith(src_rel + "/") or src_rel.startswith(dst_rel + "/"):
             raise DavConflict("Cannot move a directory into or over its own hierarchy.")
 
-        resolved_src = self.service.resolve_wiki(slug)
-        resolved_dst = self.service.resolve_wiki(dest_slug)
-        if resolved_src != resolved_dst:
+        resolved_src = self._authorized_wiki(caller, slug, "write")
+        if resolved_src != self._authorized_wiki(caller, dest_slug):
             raise DavForbidden("Moving files across wikis is unsupported.")
 
         overwrite = request.headers.get("overwrite", "T").strip().upper() != "F"

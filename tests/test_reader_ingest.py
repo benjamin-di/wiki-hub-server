@@ -5,6 +5,7 @@ import base64
 import json
 
 import httpx
+import pytest
 
 from wiki_hub.reader_client import (
     MAX_READER_BYTES,
@@ -309,3 +310,46 @@ async def test_wiki_ingest_text_pdf_never_calls_reader(service, tmp_path):
         files = set(service.git.list_files(repo, rev))
         assert "raw/statements/statement.pdf" in files
         assert "raw/statements/statement.clean.pdf" not in files
+
+
+@pytest.mark.parametrize("stop_at,sent", [("/v1/read", ["/v1/read"]), ("/v1/clean", ["/v1/read", "/v1/clean"])])
+async def test_nothing_more_is_sent_to_the_reader_once_access_ends(service, stop_at, sent):
+    await service.create("owner", "starter", "Starter")
+    await service.share("owner", "starter", "writer", "contribute")
+    before, calls = await service.history("owner", "starter"), []
+
+    async def handler(request):
+        calls.append(request.url.path)
+        if request.url.path == stop_at:
+            await service.share("owner", "starter", "writer", "none")
+        if request.url.path == "/v1/read":
+            return httpx.Response(200, json={"reader": "model", "markdown": VALID_MARKDOWN, "reading": VALID_READING})
+        return httpx.Response(200, content=CLEAN_PDF_BYTES)
+
+    service.reader_client = ReaderClient("http://reader.example.test", token="synthetic",
+                                         transport=httpx.MockTransport(handler))
+    await service.ingest("writer", "starter", "first.jpg", _b64(JPEG_BYTES), attachments=[
+        {"filename": "second.jpg", "content_base64": _b64(JPEG_BYTES + b"2")}])
+    await asyncio.gather(*service.tasks)
+    assert calls == sent
+    assert await service.history("owner", "starter") == before
+
+
+async def test_reader_failures_are_logged_without_the_filename(caplog):
+    def down(_request):
+        raise httpx.ConnectError("no route for private-diagnosis.jpg")
+
+    def clean(answer):
+        return lambda request: (answer if request.url.path == "/v1/clean" else httpx.Response(
+            200, json={"reader": "model", "markdown": VALID_MARKDOWN, "reading": VALID_READING}))
+
+    handlers = [down, lambda _r: httpx.Response(502), lambda _r: httpx.Response(200, content=b"not json"),
+                clean(httpx.Response(503)), clean(httpx.Response(200, content=b"not a pdf"))]
+    with caplog.at_level("INFO", logger="wiki_hub.reader_client"):
+        for handler in handlers:
+            client = ReaderClient("http://reader.example.test", token="synthetic",
+                                  transport=httpx.MockTransport(handler))
+            await client.read_document(JPEG_BYTES, "private-diagnosis.jpg")
+    messages = [record.getMessage() for record in caplog.records if record.name == "wiki_hub.reader_client"]
+    assert len(messages) == len(handlers)
+    assert "private-diagnosis" not in caplog.text

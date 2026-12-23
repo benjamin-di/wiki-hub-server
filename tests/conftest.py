@@ -1,5 +1,10 @@
+import contextlib
+import errno
 import os
+import sqlite3
+import stat
 import subprocess
+import sys
 from dataclasses import replace
 from types import ModuleType
 from urllib.parse import quote
@@ -9,6 +14,47 @@ import pytest
 from wiki_hub.config import Settings
 from wiki_hub.forgejo import Forgejo
 from wiki_hub.service import Service
+
+# A test's files never have to survive a power cut, but flushing them to disk was
+# over a third of the suite in CI.
+# WIKI_TEST_DISK_SYNC=1 keeps the real flushes.
+REAL_DISK_SYNC = os.environ.get("WIKI_TEST_DISK_SYNC") == "1"
+
+
+def _skip_disk_syncs() -> None:
+    import fcntl
+
+    connect = sqlite3.connect
+
+    def connect_without_sync(*args, **kwargs):
+        database = connect(*args, **kwargs)
+        wait = database.execute("PRAGMA busy_timeout").fetchone()[0]
+        # Never wait here: a locked or damaged database reports that at its first
+        # use, exactly as before, and keeps its flushes.
+        database.execute("PRAGMA busy_timeout=0").close()
+        try:
+            with contextlib.suppress(sqlite3.Error):
+                database.execute("PRAGMA synchronous=OFF").close()
+        finally:
+            database.execute(f"PRAGMA busy_timeout={wait}").close()
+        return database
+
+    def fsync(fd):
+        # Refuse whatever the real call refuses, so only the wait is gone.
+        flags = fcntl.fcntl(fd, fcntl.F_GETFL)
+        mode = os.fstat(fd if isinstance(fd, int) else fd.fileno()).st_mode
+        if flags & os.O_PATH:
+            raise OSError(errno.EBADF, os.strerror(errno.EBADF))
+        if not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
+            raise OSError(errno.EINVAL, os.strerror(errno.EINVAL))
+
+    sqlite3.connect = connect_without_sync
+    os.fsync = fsync
+
+
+if sys.platform == "linux" and not REAL_DISK_SYNC:
+    _skip_disk_syncs()
+
 
 # Browser skips are permitted only in non-browser runs (WIKI_TEST_BROWSER unset).
 BROWSER_SKIP_REASONS: frozenset[str] = frozenset({

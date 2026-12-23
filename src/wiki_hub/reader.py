@@ -11,6 +11,7 @@ The transcription rules are strict: verbatim, original language, never translate
 """
 
 import argparse
+import asyncio
 import base64
 import binascii
 import hmac
@@ -39,6 +40,7 @@ log = logging.getLogger(__name__)
 READING_VERSION = 1
 MAX_FILE_BYTES = 32 * 1024 * 1024
 MAX_BODY_BYTES = 48 * 1024 * 1024
+BODY_TIMEOUT_SECONDS = 60.0  # a stalled upload must not keep one of the few shared slots
 MAX_TEXT_CHARS = 200_000
 MODEL_TIMEOUT_SECONDS = 180.0
 MODEL_MAX_TOKENS = 8000
@@ -377,10 +379,14 @@ async def _stage(request: Request, work: Path, *, clean: bool = False) -> dict[s
 
 async def _payload(request: Request) -> dict[str, Any]:
     body = bytearray()
-    async for chunk in request.stream():  # a hard cap whether or not a length was declared
-        body.extend(chunk)
-        if len(body) > MAX_BODY_BYTES:
-            raise _Refused(413, "too_large")
+    try:
+        async with asyncio.timeout(BODY_TIMEOUT_SECONDS):
+            async for chunk in request.stream():  # a hard cap whether or not a length was declared
+                body.extend(chunk)
+                if len(body) > MAX_BODY_BYTES:
+                    raise _Refused(413, "too_large")
+    except TimeoutError:
+        raise _Refused(408, "timeout") from None
     # A real request is a few small fields plus one base64 string, which holds no JSON punctuation: at most
     # a few hundred brackets, commas and colons (a READING has at most 8 pages of 4 corners). Refuse more
     # before parsing, so a small body can never expand into millions of Python objects.

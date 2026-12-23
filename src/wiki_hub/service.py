@@ -416,14 +416,15 @@ class Service(Lifecycle):
         slug = self.resolve_wiki(slug)
         wiki = self.state.wiki(slug)
         role = ("admin" if wiki and wiki["owner"] == subject else self.state.role(subject, slug)) if subject else None
-        if subject and subject.startswith("agent:"):
+        # The caller's own grant comes first: every later refusal describes the wiki.
+        if wiki is None or role is None or ROLES[role] < ROLES[minimum]:
+            raise Denied("No access to this wiki.")
+        if subject.startswith("agent:"):
             agent = self.state.agent(subject)
             if agent is None or agent["revoked"] or minimum not in ("read", "contribute"):
                 raise Denied("No access to this wiki.")
             # An agent never inherits all its owner's wikis or outlives the owner's grant.
             self.allowed(agent["owner"], slug, minimum, metadata=metadata)
-        if wiki is None or role is None or ROLES[role] < ROLES[minimum]:
-            raise Denied("No access to this wiki.")
         if wiki["status"] in TRASH_STATES:
             raise Denied("This wiki was deleted by its owner; its content is sealed.")
         if wiki and wiki["status"] in {"provisioning", "activating"}:
@@ -1406,23 +1407,22 @@ class Service(Lifecycle):
                                                 "expected_version", "created", "updated")}
 
     async def ownership_status(self, subject, slug, identifier):
-        slug = self.resolve_wiki(slug)
         self.require_active(subject)
         operation = self.state.ownership_operation(identifier)
-        if not operation or operation["wiki"] != slug or subject not in (operation["actor"], operation["owner"]):
+        if (not operation or operation["wiki"] != self.state.resolve_name(slug)
+                or subject not in (operation["actor"], operation["owner"])):
             raise Denied("No access to this ownership operation.")
         return self._ownership_result(operation)
 
     async def transfer_ownership(self, subject, slug, owner, *, operation_id, expected_owner, expected_version):
         """Only a wiki's actual owner may transfer it; the instance operator has no override."""
-        slug = self.resolve_wiki(slug)
         self.require_active(subject)
-        validate_slug(slug)
         self.validate_human(owner)
         self.require_active(owner)
         if (not isinstance(operation_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{16,100}", operation_id)
                 or type(expected_version) is not int or expected_version < 0):
             raise ContentError("Provide a retained operation ID and the current access version.")
+        slug = self.resolve_wiki(slug)  # after the checks that do not depend on the wiki
         async with self.copy_lock, self.write_lock(slug), self.access_lock(slug), self.lock(slug):
             # Suspension may have completed while this request waited. Retained
             # retries bypass content access, never current account authority.
@@ -1814,7 +1814,8 @@ class Service(Lifecycle):
             for part in parts:
                 data = await self._thread((work / part).read_bytes)
                 filename = part.split("-", 1)[1] if "-" in part else Path(part).name
-                outcome = await self.reader_client.read_document(data, filename)
+                outcome = await self.reader_client.read_document(
+                    data, filename, before_send=partial(self._require_running, job_id))
                 if outcome is not None:
                     reader_texts[part] = outcome.markdown
                     reader_accounting[part] = {
@@ -1850,13 +1851,17 @@ class Service(Lifecycle):
                 accounting.append(entry)
         return Extraction(texts=texts, accounting=tuple(accounting)), clean_pdfs
 
+    def _require_running(self, job_id):
+        """Refuse to send a source anywhere once its job stopped or its submitter lost access."""
+        job = self.state.job(job_id)
+        if not job or job["status"] != "running":
+            raise Denied("This extraction job is no longer running.")
+        self.job_allowed(job)
+
     async def extract_sources(self, request, job_id=None):
         async with self.extraction_slot:
             if job_id:
-                job = self.state.job(job_id)
-                if not job or job["status"] != "running":
-                    raise Denied("This extraction job is no longer running.")
-                self.job_allowed(job)
+                self._require_running(job_id)
             if isinstance(self.extractor, ExtractionClient):
                 def pending():
                     if job_id and self.state.job(job_id):
@@ -2044,13 +2049,13 @@ class Service(Lifecycle):
             await self._thread(validate)
 
     async def maintain(self, subject, wiki, instructions, submission_id, backfill_references=False, *, client_id=None):
-        wiki = self.resolve_wiki(wiki)
         if client_id is not None and not valid_client_id(client_id):
             raise ContentError("The authenticated client ID is invalid.")
         if self.closing:
             raise ContentError("The server is stopping. Retry with the same submission ID after it is available.")
         if type(backfill_references) is not bool:
             raise ContentError("backfill_references must be a boolean.")
+        wiki = self.resolve_wiki(wiki)
         kind = "reference-backfill" if backfill_references else "maintenance"
         authority = self.allowed if backfill_references else self.maintenance_allowed
         authority_args = (subject, wiki, "admin") if backfill_references else (subject, wiki)
@@ -2536,8 +2541,8 @@ class Service(Lifecycle):
                     continue
                 try:
                     clean_path = sibling_clean_pdf_path(final_raw, occupied_keys)
-                except ContentError as exc:
-                    log.warning("Skipping optional clean PDF for %s: %s", final_raw, exc)
+                except ContentError:
+                    log.warning("Job %s kept no clean PDF for one source: no free name", job["id"])
                     continue
                 (work / clean_path).parent.mkdir(parents=True, exist_ok=True)
                 (work / clean_path).write_bytes(pdf_bytes)
@@ -2749,11 +2754,9 @@ class Service(Lifecycle):
                         except ContentError as exc:
                             if attempt > 0:
                                 break
-                            log.warning(
-                                "Job %s failed citation validation on attempt 1; requesting one correction pass: %s",
-                                job_id,
-                                exc,
-                            )
+                            # The detail names private pages, so only the model receives it.
+                            log.warning("Job %s failed citation validation on attempt 1; "
+                                        "requesting one correction pass", job_id)
                             job["citation_feedback"] = str(exc)
                             job.pop("filing_request", None)
                     if job["kind"] == "maintenance" and not await self._thread(self.git.changed, work):
@@ -3482,10 +3485,10 @@ class Service(Lifecycle):
             return {**self.state.public_job(job_id), "job_id": job_id, "source": source, "destination": destination}
 
     async def clone(self, subject, wiki, write=True):
-        wiki = self.resolve_wiki(wiki)
         agent = subject.startswith("agent:")
         if agent and write:
             raise Denied("Agent Git copies are read-only. Request write=false.")
+        wiki = self.resolve_wiki(wiki)
         async with self.copy_lock, self.access_lock(wiki):
             row = self.allowed(subject, wiki)
             if write:

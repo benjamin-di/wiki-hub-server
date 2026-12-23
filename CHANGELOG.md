@@ -2,6 +2,22 @@
 
 All notable changes are recorded here. This project follows Semantic Versioning.
 
+## [7.1.5] - 2026-12-23
+
+### Security
+
+- Refused requests no longer reveal that a private wiki exists. Moving, deleting or creating a folder on the network drive, and invalid copy, maintenance or ownership requests, are answered as for a wiki that does not exist.
+- Moving a file between two names on the network drive no longer tells whether they belong to the same wiki.
+- An agent without access to a wiki is no longer told that the wiki is archived, deleted or changing owner.
+- Photographed documents still waiting to be read are not sent to the document reader once the person who added them loses access, or the wiki is archived or deleted.
+- An upload to the document reader that stalls for 60 seconds is refused with `408` and frees its place for other callers.
+- Logs no longer contain the names of files sent to the document reader, or page names from a failed citation check.
+
+### Upgrade
+
+- Action required: none.
+- Rollback: compatible with `7.1.4`, `7.1.3`, `7.1.2`, `7.1.1`, `7.1.0` and `7.0.0`.
+
 ## [7.1.4] - 2026-12-23
 
 ### Security

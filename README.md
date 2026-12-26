@@ -1,84 +1,85 @@
 # Wiki Hub
 
-**A self-hosted knowledge base that AI maintains and you can verify.**
+**Turn your documents into a Markdown wiki. See what changed and open the source that changed it.**
 
-Give Wiki Hub a PDF, spreadsheet or note. It uses your chosen model to update
-a Markdown wiki, keeps the original file and records the change in Git.
-Read the pages in your browser or ask an assistant to trace an answer back
-to the documents behind it.
+Wiki Hub is a self-hosted LLM wiki. Add a PDF, spreadsheet or note and your model updates
+the relevant pages. Wiki Hub keeps the original file and records each accepted update in
+Git. You and your AI assistant can revisit the same page at the same revision.
 
-[Try the walkthrough](docs/walkthrough.md) · [Self-host with Docker Compose](docs/self-hosting.md) · [Connect an assistant](docs/clients.md) · [Latest release](https://github.com/benjamin-di/wiki-hub-server/releases/latest)
+[Explore three reports without installing anything](examples/research/README.md) · [Self-host](docs/self-hosting.md) · [Connect an assistant](docs/clients.md#connect-claude-or-chatgpt)
 
-![Wiki Hub showing a workshop page with opening hours before and after a schedule change, links to both sources and the page revision](docs/images/hours.png)
+## When did the company cut its forecast?
 
-*The real web interface with fictional workshop notes and a fixed example of model output.*
+The [October report](examples/research/raw/unfiled/q3.txt#L5-L6) reaffirms Alder Kiln’s
+revenue forecast. Read it on its own and you’ll miss the **$12 million cut**.
 
-## Does the workshop still open at 09:30?
+Here’s what changed on the same wiki page between
+[April](examples/research/revisions/q1.md) and [August](examples/research/revisions/q2.md).
 
-The [original notes](examples/starter.txt) say yes. A [later announcement](examples/schedule-update.txt)
-moves opening time to 10:00, effective November 1. If you’re visiting on
-October 29, the original time still applies. On November 3, arrive at 10:00.
-Closing time stays at 17:00.
+```diff
+-Revenue guidance • USD 120–130 million
++Revenue guidance • USD 108–118 million
 
-[Follow the example](docs/walkthrough.md) to inspect both records, save the
-first revision and reopen it after the update. You can compare the two source
-files here on GitHub before installing anything.
+ Operating margin guidance • 14–16%
+```
 
-## Why use Wiki Hub?
+On **6 August**, Alder Kiln reported that the customer had moved sign-off on two kiln
+lines to January 2027. Both orders remained in the backlog.
+[Read the August report](examples/research/raw/unfiled/q2.txt#L5-L11) or
+[see what October added](examples/research/revisions/q2-q3.diff).
 
-- **Keep the evidence.** Compare a maintained page with the extracted text or
-  fetch the original file. Search results include a path and Git revision
-  so you can read exactly what your assistant saw.
-- **Keep working in Markdown.** Clone a wiki, inspect its history and edit
-  pages with your preferred tools. Git LFS lets you fetch large originals
-  when you need them. [Sync a local copy](docs/clients.md#device-sync-git)
-- **Share selectively.** Keep a private research wiki and a shared team
-  handbook on the same server. Give a registered agent permission to read
-  one wiki or contribute sources to it. [Manage access](docs/access.md)
-- **Find earlier decisions.** Search pages and extracted text by phrase,
-  exclude terms or enable optional multilingual search by meaning.
-  [How search works](docs/search.md)
+*Fictional company, scripted summaries. Wiki Hub saved each revision in a local test. The
+example includes the original reports and both Git diffs.*
 
-## Get started
+## What you can do with your wiki
 
-**Already have a server?** Sign in, choose **Create wiki** and upload the
-[sample notes](examples/starter.txt). Wait for **Saved automatically** under
-**Recent source activity**, then refresh the overview and open **Browse files →
-Extracted references** to check the text.
+- **Follow a claim back to its source.** Search the wiki and extracted text together. Each
+  result has a path and revision. Open that version or retrieve the original file.
+- **Keep using your editor.** Clone the wiki, edit Markdown and review changes with Git.
+  Fetch large originals with Git LFS. [Sync a local copy](docs/clients.md#device-sync-git)
+- **Decide who gets access.** Keep private research and a shared handbook on one server.
+  Give a registered agent read or contribution access to selected wikis.
+  [Manage permissions](docs/access.md)
 
-**Hosting your own?** The [installation guide](docs/self-hosting.md) uses a
-release archive and a prebuilt Linux image for amd64 or arm64. You’ll need
-Docker Compose, three HTTPS hostnames, a reverse proxy and a compatible model
-endpoint. The example includes Forgejo for private repositories and Pocket ID
-for sign-in.
+## Try it with your documents
 
-## Ask your assistant
+**Already have a server?** Sign in, create a wiki and upload one document. Wait for
+**Saved automatically**. Refresh the overview and open
+**Browse files → Extracted references** to compare the text with your original. The
+[step-by-step walkthrough](docs/walkthrough.md) shows the real interface and two small
+uploads.
 
-Connect [Claude or ChatGPT](docs/clients.md#connect-claude-or-chatgpt)
-to your server’s `/mcp` endpoint, or run [a local MCP client](docs/clients.md#cli-and-local-mcp)
-with `wiki mcp`. After adding both sample files, try this question.
+**Setting up a server?** The [installation guide](docs/self-hosting.md) uses a
+[release archive](https://github.com/benjamin-di/wiki-hub-server/releases/latest) and a
+matching prebuilt image for Linux amd64 or arm64. You’ll need Docker Compose, Python, a
+reverse proxy, three HTTPS hostnames and a compatible model endpoint. The example includes
+Forgejo and Pocket ID.
 
-> What time does the workshop open on October 29 and November 3, 2026?
-> Read both sources and cite each file path and Git revision.
+**Using an assistant?** Connect
+[Claude or ChatGPT](docs/clients.md#connect-claude-or-chatgpt) via the Model Context
+Protocol (MCP), or run [a local client](docs/clients.md#cli-and-local-mcp). After adding
+the three reports, ask this question.
 
-The Model Context Protocol (MCP) tools let an assistant search and read
-the wikis it can access. You can [check the same citations from the terminal](docs/walkthrough.md#check-a-citation).
+> When did Alder Kiln first lower its 2026 revenue forecast? What stayed the same? Cite the original reports with their file paths and Git revisions.
 
-## Where does my data go?
+## What leaves my server?
 
-Each wiki lives in a private Git repository on your server. The
-[model worker](docs/ingest-runner.md) sends source material and wiki context
-to the endpoint you configure. A hosted provider can receive that content
-and charge for processing it. Invalid citations can trigger one additional
-correction request. Provider failures stay visible for review.
+Your private Git repositories hold the documents and wiki pages. The
+[model worker](docs/ingest-runner.md) sends source material and wiki context to your
+configured endpoint. A hosted provider can receive this content and charge for it. A
+citation error can trigger one additional correction request.
 
-Wiki Hub checks that citations resolve. You decide whether the source
-supports the claim. Review the [security model](SECURITY.md) and
-[backup procedure](docs/operations.md#backup-and-restore) before storing sensitive material.
+Wiki Hub checks that citations resolve. You decide whether the source supports the claim.
+Read the [security policy](SECURITY.md) and
+[backup instructions](docs/operations.md#backup-and-restore) before storing sensitive
+material.
 
 ## Documentation
 
-- [Browser and sharing](docs/web-ui.md) · [Desktop sync](docs/dav-spike.md) · [Network drive](docs/drive.md)
-- [CLI reference](docs/cli-reference.md) · [Agent setup](docs/access.md#registered-agents) · [Access and recovery](docs/access.md)
-- [Operations](docs/operations.md) · [Document extraction](docs/extraction-service.md) · [Optional document reader](docs/reader.md)
+- [Browser and sharing](docs/web-ui.md) · [Desktop sync](docs/dav-spike.md) ·
+  [Network drive](docs/drive.md) · [Search](docs/search.md)
+- [CLI reference](docs/cli-reference.md) · [Agent setup](docs/access.md#registered-agents)
+  · [History and rollback](docs/clients.md#history-and-rollback)
+- [Operations](docs/operations.md) · [Document extraction](docs/extraction-service.md) ·
+  [Optional document reader](docs/reader.md)
 - [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)

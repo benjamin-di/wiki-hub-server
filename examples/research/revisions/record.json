@@ -1,0 +1,23 @@
+[
+  {
+    "quarter": 1,
+    "revision": "67249cbb1200349fb9a93b8d1e3990629b432a96",
+    "reference": "reference/236f0fee43224b3db9ecb0800e1e3e0a.txt",
+    "raw": "raw/unfiled/q1.txt",
+    "sha256": "8d10d6acd3d2cfcb31d2a28cf6b13694d8114dd91adb08f89008a5085d3d8e57"
+  },
+  {
+    "quarter": 2,
+    "revision": "e4a635635867b8f808813e8bd693a8de5a084c50",
+    "reference": "reference/07ca3ccb175a4eb685ba1eb16bbf43e0.txt",
+    "raw": "raw/unfiled/q2.txt",
+    "sha256": "7c66acda147d5649195e4deb75c431ea6a436c49adc7e28cc898689429d96a23"
+  },
+  {
+    "quarter": 3,
+    "revision": "2270c9023f0f37d77f2d8a9d76be59656c5824dc",
+    "reference": "reference/6f81bd1cc5c54af7997ec8b0db6c05ee.txt",
+    "raw": "raw/unfiled/q3.txt",
+    "sha256": "6e76d3bf58e0556f31f9ed59bba80be450e296887d68174c125b8910c40e4b50"
+  }
+]

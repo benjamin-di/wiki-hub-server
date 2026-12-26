@@ -2,6 +2,18 @@
 
 All notable changes are recorded here. This project follows Semantic Versioning.
 
+## [7.1.7] - 2026-12-26
+
+### Changed
+
+- Explore a fictional company’s changing revenue forecast on GitHub before setting up a server. Compare three saved wiki pages with the original reports and inspect both Git diffs.
+- The README now separates the research example from the hands-on upload walkthrough and links to assistant setup and page history.
+
+### Upgrade
+
+- Action required: none.
+- Rollback: compatible with `7.1.6`. No changes to application state or configuration.
+
 ## [7.1.6] - 2026-12-26
 
 ### Fixed

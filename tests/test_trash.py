@@ -844,14 +844,17 @@ async def test_ambiguous_legacy_drive_staging_never_deletes_neighboring_recovery
                                drive_control_dir=tmp_path / "control", drive_server="files.example.test")
     backend.drive = Drive(backend.settings, backend.git)
     backend.drive.prepare()
+    await backend.trash("owner", "notes")
     staged = backend.drive.staging / ("view-1-notes-wiki-" + "a" * 32)
     staged.mkdir()
     (staged / "saved.md").write_text("Neighbor's possible unpublished bytes")
-    await backend.trash("owner", "notes")
-    with pytest.raises(ContentError, match="ambiguous"):
+    with pytest.raises(ContentError, match="retained"):
         await backend.purge("owner", "notes", "notes")
     assert (staged / "saved.md").read_text() == "Neighbor's possible unpublished bytes"
-    assert backend.state.wiki("notes")["status"] == "purging"
+    assert backend.state.wiki("notes")["status"] == "trashed"
+    assert ("delete", "notes") not in backend.trash_events
+    assert backend.git.repo("notes").exists()
+    assert backend._retained_holders("notes-wiki") == {"wp1"}
     assert backend.state.wiki("notes-wiki")["status"] == "ready"
     assert backend.git.repo("notes-wiki").exists()
     # Simulate the neighboring build/recovery finishing; the durable purge retries.
@@ -980,3 +983,45 @@ async def test_trash_loop_survives_unexpected_error_and_continues(backend, monke
     monkeypatch.setattr(asyncio, "sleep", fast_wait)
     await asyncio.wait_for(backend.trash_loop(), 2)
     assert calls == 2
+
+
+async def test_failed_desktop_rollback_blocks_purge_before_restart(backend, tmp_path, monkeypatch):
+    import os
+
+    from wiki_hub.drive import Drive
+
+    backend.settings = replace(backend.settings, drive_dir=tmp_path / "drive",
+                               drive_control_dir=tmp_path / "control", drive_server="files.example.test")
+    drive = backend.drive = Drive(backend.settings, backend.git)
+    drive.prepare()
+    await backend.create("owner", "handbook", "Handbook")
+    await asyncio.gather(*backend.tasks)
+    await backend.refresh_drive("handbook")
+    wiki = backend.state.wiki("handbook")
+    await backend.trash("owner", "handbook")
+    # Reproduce an interrupted projection whose private stage remains at purge time.
+    drive.materialize(1, wiki, "write")
+    live = drive.person_root(1) / "handbook"
+    (live / "wiki/mine.md").write_bytes(b"Unpublished\n")
+    drive.withdraw(1, "handbook")
+    parked = drive._park_path(1, "handbook")
+    rename = os.rename
+
+    def fail(src, dst, **kwargs):
+        if dst in (live, parked / "wiki"):
+            raise OSError("Interrupted move")
+        return rename(src, dst, **kwargs)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(os, "rename", fail)
+        mp.setattr(drive, "_restore_without_replace", fail)
+        with pytest.raises(OSError, match="Interrupted move"):
+            drive.materialize(1, wiki, "write")
+    [stage] = drive.staging.glob("view-1-handbook-*")
+    with pytest.raises(ContentError, match="retained"):
+        await backend.purge("owner", "handbook", "handbook")
+    with pytest.raises(ContentError, match="retained"):
+        backend._purge_storage("handbook")
+    assert (stage / "wiki/mine.md").read_bytes() == b"Unpublished\n"
+    assert ("delete", "handbook") not in backend.trash_events
+    assert backend.git.repo("handbook").exists()

@@ -259,6 +259,16 @@ class EditBuffer:
     client: str | None = None
 
 
+@dataclass(frozen=True)
+class _ParkRestore:
+    target: Path
+    state_path: Path
+    state: dict
+    original_trees: tuple[str, ...]
+    container: os.stat_result
+    metadata: os.stat_result
+
+
 def read_acl_groups(path, base=PERSON_GID_BASE):
     try:
         data = os.getxattr(path, ACL_XATTR)
@@ -397,7 +407,7 @@ class Drive:
             # A crash while restoring a parked writer can leave their only copy
             # in an unfinished view. Retain it before cleaning derived staging.
             match = re.fullmatch(r"view-(wr)?([0-9]+)-([a-z][a-z0-9-]*)-[a-f0-9]{32}", leftover.name)
-            if match and not leftover.is_symlink() and (leftover / "wiki").is_dir():
+            if match and not leftover.is_symlink() and self._has_writable_tree(leftover):
                 views = self.hosted if match[1] else self
                 for top in EDIT_TOPS:
                     views.retain(int(match[2]), match[3], "View creation was interrupted.", live=leftover / top)
@@ -456,16 +466,17 @@ class Drive:
         # build link files whose recorded identities describe another tree.
         return data if data.get("build") == build else None
 
-    def _save_json(self, path, data):
+    def _save_json(self, path, data, *, durable=False):
+        durable = durable or self.audience is RUNTIMES
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         fd, temporary = tempfile.mkstemp(dir=path.parent)
         with os.fdopen(fd, "w") as stream:
             json.dump(data, stream)
-            if self.audience is RUNTIMES:
+            if durable:
                 stream.flush()
                 os.fsync(stream.fileno())
         os.replace(temporary, path)
-        if self.audience is RUNTIMES:
+        if durable:
             descriptor = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
             try:
                 os.fsync(descriptor)
@@ -691,7 +702,7 @@ class Drive:
     @hosted_write
     def save_view_state(self, number, slug, state):
         self._verify_storage_receipt()
-        self._save_json(self._state_path(number, slug), state)
+        self._save_json(self._state_path(number, slug), state, durable=True)
 
     def view_people(self):
         self._verify_storage_receipt()
@@ -756,7 +767,7 @@ class Drive:
                 raise DriveError("Hosted staging needs copied-state recovery.")
             if match:
                 slug = match[1]
-                if (staged / "wiki").is_dir():
+                if self._has_writable_tree(staged):
                     for top in EDIT_TOPS:
                         self.retain(number, slug, "Hosted view creation was interrupted.", live=staged / top)
                     self._retire_tree(staged, number, slug)
@@ -1196,17 +1207,25 @@ class Drive:
         metadata = desktop_ini(wiki.get("title", shared.get("title", slug)) if label is None else label)
         root = self._ensure_person(number)
         live = root / slug
+        files = shared["files"]
+        state = self.view_state(number, slug) if self._is_real_dir(live) else None
+        finish_parked = False
+        if state is None and live.exists():
+            if mode == "write" and self._is_real_dir(live):
+                state = self._recover_published_unpark(number, slug, live)
+                finish_parked = state is not None
+            if state is None:
+                self.withdraw(number, slug, park=False)
         if mode != "write":
             self.settle(number, slug)
-        state = self.view_state(number, slug) if live.is_dir() else None
-        if state is None and live.exists():
-            self.withdraw(number, slug)
-        files = shared["files"]
         if not live.exists():
+            # Withdrawal can stop between retiring the old view and unlinking
+            # its state. Never let that base describe a newly published tree.
+            self._state_path(number, slug).unlink(missing_ok=True)
             staged = self.storage_area(number, "staging") / f"view-{self.stage(number)}-{slug}-{uuid.uuid4().hex}"
             staged.mkdir()
             os.chmod(staged, 0o755)
-            base, parked, copies = {}, None, {}
+            base, restore, copies = {}, None, {}
             try:
                 ini = staged / "desktop.ini"
                 ini.write_bytes(metadata)
@@ -1219,35 +1238,34 @@ class Drive:
                 if mode != "read":
                     self._sync_raw(number, slug, staged, shared, True, copies)
                 if mode == "write":
-                    parked = self._unpark(number, slug, staged)
-                    if parked is None:
+                    restore = self._prepare_unpark(number, slug, staged, files)
+                    if restore is None:
                         for top in EDIT_TOPS:
                             base.update(self._copy_writable(number, slug, staged / top, files, top=top))
-                    elif not (staged / "output").exists():
-                        parked["base"].update(self._copy_writable(number, slug, staged / "output", files, top="output"))
+                    else:
+                        for top in restore.original_trees:
+                            os.rename(restore.target / top, staged / top)
                 else:
                     for top in EDIT_TOPS:
                         self._link_subtree(slug, top, staged / top)
                 self._wiki_guide(slug, staged, role, mode)
                 os.rename(staged, live)
             except BaseException:
-                if parked is not None and (staged / "wiki").is_dir():
-                    self._park_path(number, slug).mkdir(mode=0o700)
-                    self._save_json(self._park_state_path(number, slug), parked)
-                    for top in EDIT_TOPS:
-                        if (staged / top).is_dir():
-                            os.rename(staged / top, self._park_path(number, slug) / top)
-                remove_tree(staged)
+                if restore is None or self._rollback_unpark(number, restore, staged):
+                    remove_tree(staged)
                 raise
-            state = parked or {"base": base, "stat": {}}
+            state = dict(restore.state) if restore is not None else {"base": base, "stat": {}}
             state.pop("parked", None)
+            state.pop("restoring", None)
             state.update(mode=mode, revision=shared["revision"], build=shared["build"], writable_trees=True,
                          raw_copies=copies)
-            if parked is not None:
+            if restore is not None:
                 # Access came back (a role or setting change in progress): the
                 # person's pages return unchanged and follow accepted content.
                 self._sync_writable(number, slug, state, files, revision=shared["revision"])
             self.save_view_state(number, slug, state)
+            if restore is not None:
+                self._finish_unpark(number, slug)
             return True
         # Any rebuild of the shared tree, even at the same revision, relinks views.
         stale = state.get("build") != shared["build"]
@@ -1276,9 +1294,10 @@ class Drive:
                 replace_top("raw", retire=state["mode"] != "read")
                 state.pop("raw_copies", None)
         else:
-            state["raw_pending"] = self._sync_raw(number, slug, live, shared,
-                                                   stale or state["mode"] == "read" or state.get("raw_pending"),
-                                                   state.setdefault("raw_copies", {}))
+            state["raw_pending"] = self._sync_raw(
+                number, slug, live, shared,
+                stale or finish_parked or state["mode"] == "read" or state.get("raw_pending"),
+                state.setdefault("raw_copies", {}))
         if stale or relabel:
             temporary = live / f".desktop-{uuid.uuid4().hex}"
             try:
@@ -1294,17 +1313,37 @@ class Drive:
                 replace_top(top, retire=state["mode"] == "write")
             state["base"], state["stat"] = {}, {}
         elif mode == "write" and state["mode"] != "write":
+            self._begin_writable_sync(number, slug)
             base = {path: oid for top in EDIT_TOPS for path, oid in replace_top(top, writable=True).items()}
             state["base"], state["stat"] = base, {}
         elif mode == "write":
             if not state.get("writable_trees"):
+                self._begin_writable_sync(number, slug)
+                self._forget_top(state, "output")
                 state["base"].update(replace_top("output", writable=True))
+                state["writable_trees"] = True
             self._sync_writable(number, slug, state, files, revision=shared["revision"])
         state["writable_trees"] = True
         self._wiki_guide(slug, live, role, mode)
         state["mode"], state["revision"], state["build"] = mode, shared["revision"], shared["build"]
         self.save_view_state(number, slug, state)
+        if mode == "write" and (finish_parked or self._park_state_path(number, slug).exists()
+                                or self._park_path(number, slug).exists()):
+            self._finish_unpark(number, slug)
         return True
+
+    @staticmethod
+    def _forget_top(state, top):
+        for key in ("base", "stat", "pending", "rejected", "attention"):
+            if key in state:
+                state[key] = {p: v for p, v in state[key].items() if not p.startswith(top + "/")}
+
+    @hosted_write
+    def _begin_writable_sync(self, number, slug):
+        # A partial refresh has no trustworthy publication base. Replace the
+        # old state before the first mutation. Until save_view_state commits,
+        # publishers see no writer and retries retain both trees privately.
+        self._save_json(self._state_path(number, slug), {"syncing": True}, durable=True)
 
     @hosted_write
     def _sync_writable(self, number, slug, state, files, *, revision=None):
@@ -1315,6 +1354,7 @@ class Drive:
         accepted = {path: oid for path, oid in files.items() if path.startswith(("wiki/", "output/"))}
         excluded = ignored_paths(self.git, self.git.repo(slug), revision,
                                  state["base"].keys() - accepted.keys())
+        syncing = False
         moved = []  # Folders set aside for an accepted file; the person's copy keeps their pages.
         for path in sorted(set(accepted) | set(state["base"])):
             if path.startswith(tuple(moved)):
@@ -1331,29 +1371,28 @@ class Drive:
                 if path in excluded:
                     state["base"].pop(path, None)
                 continue  # The person's own page edit (or deletion); the publisher merges it.
-            try:
-                destination = live / path
-                if mine != new:
-                    # Re-check just before replacing: a save may have landed since the scan.
-                    if current_oid(live, path) != mine:
+            destination = live / path
+            if mine != new:
+                if not syncing:
+                    self._begin_writable_sync(number, slug)
+                    syncing = True
+                # Re-check just before replacing: a save may have landed since the scan.
+                if current_oid(live, path) != mine:
+                    continue
+                if mine is not None and base is None and not page:
+                    self._set_aside(destination)  # Their own file at a path accepted content now uses.
+                elif destination.is_dir() and not destination.is_symlink():
+                    self._set_aside(destination)
+                    moved.append(path + "/")
+                if new is None:
+                    if destination.is_file() and not destination.is_symlink():
+                        destination.unlink()
+                else:
+                    self._make_parents(number, slug, path)
+                    if not self._place(number, self.shared / slug / path, destination, path,
+                                       expected=mine if page else False):
                         continue
-                    if mine is not None and base is None and not page:
-                        self._set_aside(destination)  # Their own file at a path accepted content now uses.
-                    elif destination.is_dir() and not destination.is_symlink():
-                        self._set_aside(destination)
-                        moved.append(path + "/")
-                    if new is None:
-                        if destination.is_file() and not destination.is_symlink():
-                            destination.unlink()
-                    else:
-                        self._make_parents(number, slug, path)
-                        if not self._place(number, self.shared / slug / path, destination, path,
-                                           expected=mine if page else False):
-                            continue
-                    state["stat"].pop(path, None)
-            except OSError:
-                log.warning("A drive view of %s could not follow one accepted file; retrying later", slug)
-                continue
+                state["stat"].pop(path, None)
             if new is None:
                 state["base"].pop(path, None)
             else:
@@ -1751,7 +1790,7 @@ class Drive:
             except (OSError, DriveError, RecursionError):
                 verified = False
             if not verified:
-                if self._restore_drop(retired, parent, path.name):
+                if self._restore_without_replace(retired, path.name, parent):
                     remove_tree(recovery)
                 return False
             if duplicate:
@@ -1793,12 +1832,12 @@ class Drive:
             folder.rename(recovery / folder.name)
 
     @staticmethod
-    def _restore_drop(source, parent, name):
+    def _restore_without_replace(source, name, parent=-100):
         renameat2 = ctypes.CDLL(None, use_errno=True).renameat2
         if renameat2(-100, os.fsencode(source), parent, os.fsencode(name), 1) == 0:
             return True
         if ctypes.get_errno() != errno.EEXIST:
-            raise DriveError("Could not restore a concurrently changed drop; the recovery copy was retained.")
+            raise DriveError("Could not restore a moved entry; the recovery copy was retained.")
         return False
 
     def _park_path(self, number, slug):
@@ -1819,27 +1858,107 @@ class Drive:
         self.settle(number, slug)
         target = self._park_path(number, slug)
         target.mkdir(mode=0o700)
-        self._save_json(self._park_state_path(number, slug), {**state, "parked": time.time()})
+        self._save_json(self._park_state_path(number, slug), {**state, "parked": time.time()}, durable=True)
         for top in EDIT_TOPS if state.get("writable_trees") else ("wiki",):
             os.rename(live.parent / top, target / top)
         return True
 
-    @hosted_write
-    def _unpark(self, number, slug, destination):
-        """Move parked pages to destination; returns their view state, or None."""
-        target, path = self._park_path(number, slug), self._park_state_path(number, slug)
+    @staticmethod
+    def _is_real_dir(path):
+        return path.is_dir() and not path.is_symlink()
+
+    @classmethod
+    def _has_writable_tree(cls, root):
+        return any(cls._is_real_dir(root / top) for top in EDIT_TOPS)
+
+    def _parked_state(self, target, path):
         state = self._read_view_state(path)
-        if state is None:
+        if not state or state["mode"] != "write":
+            return None
+        # A competing parked tree must never inherit a failed restore's base.
+        if "restoring" in state:
+            owned = state["restoring"]
+            if not isinstance(owned, dict) or any(
+                    os.path.lexists(target / top) and (target / top).lstat().st_ino != owned.get(top)
+                    for top in EDIT_TOPS):
+                return None
+        return state
+
+    @hosted_write
+    def _prepare_unpark(self, number, slug, staged, files):
+        """Record the exact base and ownership before moving any parked tree."""
+        target, path = self._park_path(number, slug), self._park_state_path(number, slug)
+        if target.is_symlink() or path.is_symlink():
+            raise DriveError("Parked drive view must not be a symlink.")
+        state = self._parked_state(target, path)
+        trees = tuple(top for top in EDIT_TOPS if self._is_real_dir(target / top))
+        if not state or "wiki" not in trees:
             self.settle(number, slug)
             return None
-        if not (target / "wiki").is_dir():
-            self.settle(number, slug)
-            return None
+        owned = {"view": staged.lstat().st_ino}
         for top in EDIT_TOPS:
-            if (target / top).is_dir():
-                os.rename(target / top, destination / top)
-        path.unlink()
-        remove_tree(target)
+            if top not in trees:
+                self._forget_top(state, top)
+                state["base"].update(self._copy_writable(number, slug, staged / top, files, top=top))
+            owned[top] = ((target if top in trees else staged) / top).lstat().st_ino
+        state.update(writable_trees=True, restoring=owned)
+        self._save_json(path, state, durable=True)
+        return _ParkRestore(target, path, state, trees, target.lstat(), path.lstat())
+
+    @hosted_write
+    def _rollback_unpark(self, number, restore, staged):
+        """Validate the entire move set before returning any tree to parked storage."""
+        try:
+            owned = restore.state["restoring"]
+            if (not self._is_real_dir(staged) or staged.lstat().st_ino != owned["view"]
+                    or not os.path.samestat(restore.container, restore.target.lstat())
+                    or not os.path.samestat(restore.metadata, restore.state_path.lstat())):
+                return False
+            moves = []
+            for top in EDIT_TOPS:
+                source, destination = staged / top, restore.target / top
+                if os.path.lexists(destination):
+                    if (top not in restore.original_trees or os.path.lexists(source)
+                            or destination.lstat().st_ino != owned[top]):
+                        return False
+                elif source.lstat().st_ino != owned[top]:
+                    return False
+                elif top in restore.original_trees:
+                    moves.append((source, destination))
+            for source, destination in reversed(moves):
+                if not self._restore_without_replace(source, destination):
+                    return False
+            return True
+        except (OSError, DriveError):
+            log.warning("Drive restore could not return all trees. Keeping the stage for recovery.")
+            return False
+
+    @hosted_write
+    def _finish_unpark(self, number, slug):
+        """Remove empty parked container and metadata after live state is durable."""
+        target, path = self._park_path(number, slug), self._park_state_path(number, slug)
+        if target.exists() or target.is_symlink():
+            if target.is_symlink() or self._has_writable_tree(target):
+                return False
+            target.rmdir()
+        path.unlink(missing_ok=True)
+        return True
+
+    def _recover_published_unpark(self, number, slug, live):
+        """Only the recorded stage can inherit the parked base, before sync begins."""
+        target, path = self._park_path(number, slug), self._park_state_path(number, slug)
+        if (os.path.lexists(self._state_path(number, slug)) or target.is_symlink()
+                or self._has_writable_tree(target) or path.is_symlink()):
+            return None
+        state = self._parked_state(target, path)
+        if not state or "restoring" not in state:
+            return None
+        owned = state.pop("restoring")
+        if (owned.get("view") != live.lstat().st_ino
+                or any(not self._is_real_dir(live / top) or (live / top).lstat().st_ino != owned.get(top)
+                       for top in EDIT_TOPS)):
+            return None
+        state.pop("parked", None)
         return state
 
     def parked_views(self):
@@ -1867,12 +1986,15 @@ class Drive:
         self._verify_storage_receipt()
         self._finish_retirements(number, slug)
         target, path = self._park_path(number, slug), self._park_state_path(number, slug)
-        state = self._read_view_state(path)
+        state = self._parked_state(target, path)
         if state is None and not target.exists():
             path.unlink(missing_ok=True)
             return
-        if state and older_than is not None and time.time() - state.get("parked", 0) < older_than:
-            return
+        if state and older_than is not None:
+            if time.time() - state.get("parked", 0) < older_than:
+                return
+            if self._is_real_dir(self.person_root(number) / slug) and self.view_state(number, slug) is None:
+                return  # Publication interrupted before live state was committed.
         for top in EDIT_TOPS:
             if (target / top).is_dir():
                 self.retain(number, slug, "Access to this wiki ended before these edits were published.",

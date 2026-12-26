@@ -2,6 +2,17 @@
 
 All notable changes are recorded here. This project follows Semantic Versioning.
 
+## [7.1.8] - 2026-12-27
+
+### Fixed
+
+- Preserve unpublished pages and output files when restoring a writable Drive view is interrupted. Recovery keeps edits private if write access no longer applies.
+
+### Upgrade
+
+- Action required: none.
+- Rollback: Compatible with the 7.1.7 on-disk format. Resolve interrupted views and preserve any private recovery copies before reverting to 7.1.7. Its cleanup can discard staged edits.
+
 ## [7.1.7] - 2026-12-26
 
 ### Changed

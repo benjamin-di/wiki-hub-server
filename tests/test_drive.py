@@ -1905,3 +1905,534 @@ async def test_hosted_sync_raw_crash_leaves_recoverable_staging_dir(drive_servic
             entry.write_bytes(b"partial")
     hosted_drive.recover_hosted(1)
     assert list(staging.iterdir()) == []
+
+
+def _unpublished_bytes(drive, number, slug, filename):
+    root = drive.storage_area(number, "unpublished") / slug
+    if not root.exists():
+        return []
+    return [p.read_bytes() for p in root.rglob(filename) if p.is_file()]
+
+
+async def _park_two_tree_edits(drive_service, agent, drive_settings,
+                               wiki_bytes=b"Unpublished wiki edit\n",
+                               output_bytes=b"Unpublished output artifact\n"):
+    await writer(drive_service, agent)
+    number = person(drive_service, "reader")
+    live = view(drive_settings, drive_service, "reader") / "starter"
+    (live / "wiki/index.md").write_bytes(wiki_bytes)
+    (live / "output/report.txt").write_bytes(output_bytes)
+    await drive_service.share("owner", "starter", "reader", "none")
+    assert not live.exists()
+    parked = drive_service.drive._park_path(number, "starter")
+    assert (parked / "wiki/index.md").read_bytes() == wiki_bytes
+    assert (parked / "output/report.txt").read_bytes() == output_bytes
+    return number, live, parked
+
+
+async def test_parked_restore_control_preserves_both_trees_without_autopublish(
+        drive_service, agent, drive_settings):
+    wiki_bytes = b"Control wiki edit\n"
+    output_bytes = b"Control output bytes\n"
+    number, live, parked = await _park_two_tree_edits(
+        drive_service, agent, drive_settings, wiki_bytes, output_bytes)
+    await drive_service.share("owner", "starter", "reader", "write")
+    assert (live / "wiki/index.md").read_bytes() == wiki_bytes
+    assert (live / "output/report.txt").read_bytes() == output_bytes
+    assert not parked.exists()
+    assert not drive_service.drive._park_state_path(number, "starter").exists()
+    assert drive_service.drive.view_state(number, "starter") is not None
+    assert (await accepted(drive_service, "starter", "wiki/index.md")).startswith("# Starter handbook")
+
+
+@pytest.mark.parametrize("fault", [
+    "first_rename",
+    "first_moved",
+    "second_moved",
+    "second_rename",
+    "live_rename",
+    "state_save",
+    "metadata_remove",
+])
+async def test_parked_restore_fault_and_retry_preserves_both_trees(
+        drive_service, agent, drive_settings, monkeypatch, fault):
+    from pathlib import Path
+
+    wiki_bytes = f"Wiki edit ({fault})\n".encode()
+    output_bytes = f"Output edit ({fault})\n".encode()
+    number, live, parked = await _park_two_tree_edits(
+        drive_service, agent, drive_settings, wiki_bytes, output_bytes)
+    drive = drive_service.drive
+    wiki = drive_service.state.wiki("starter")
+    park_state = drive._park_state_path(number, "starter")
+    real_rename = os.rename
+    real_unlink = Path.unlink
+    real_save = drive.save_view_state
+    triggered = []
+
+    def faulty_rename(src, dst, *args, **kwargs):
+        src_p, dst_p = Path(src), Path(dst)
+        if not triggered:
+            if ((fault == "first_moved" and src_p == parked / "wiki")
+                    or (fault == "second_moved" and src_p == parked / "output")):
+                triggered.append(fault)
+                real_rename(src, dst, *args, **kwargs)
+                raise OSError("Synthetic interruption after move")
+            if fault == "first_rename" and src_p == parked / "wiki":
+                triggered.append(fault)
+                raise OSError("Synthetic first rename failure")
+            if fault == "second_rename" and src_p == parked / "output":
+                triggered.append(fault)
+                raise OSError("Synthetic second rename failure")
+            if fault == "live_rename" and dst_p == live:
+                triggered.append(fault)
+                raise OSError("Synthetic live rename failure")
+        return real_rename(src, dst, *args, **kwargs)
+
+    def faulty_unlink(self_path, *args, **kwargs):
+        if not triggered and fault == "metadata_remove" and self_path == park_state:
+            triggered.append(fault)
+            raise OSError("Synthetic metadata removal failure")
+        return real_unlink(self_path, *args, **kwargs)
+
+    def faulty_save(num, slug, state):
+        if not triggered and fault == "state_save" and num == number and slug == "starter":
+            triggered.append(fault)
+            raise OSError("Synthetic view state save failure")
+        return real_save(num, slug, state)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(os, "rename", faulty_rename)
+        mp.setattr(Path, "unlink", faulty_unlink)
+        mp.setattr(drive, "save_view_state", faulty_save)
+        with pytest.raises(OSError, match="Synthetic"):
+            drive.materialize(number, wiki, "write")
+    assert triggered == [fault]
+
+    # Clear fault and retry restoration.
+    assert drive.materialize(number, wiki, "write") is True
+    assert (live / "wiki/index.md").read_bytes() == wiki_bytes
+    assert (live / "output/report.txt").read_bytes() == output_bytes
+    assert not parked.exists()
+    assert not park_state.exists()
+    assert drive.view_state(number, "starter") is not None
+    assert (await accepted(drive_service, "starter", "wiki/index.md")).startswith("# Starter handbook")
+
+
+@pytest.mark.parametrize("mode", ["rollback_fails", "competing_tree", "late_competitor"])
+async def test_parked_restore_uncertain_rollback_never_destroys_or_overwrites(
+        drive_service, agent, drive_settings, tmp_path, monkeypatch, mode):
+    from pathlib import Path
+
+    wiki_bytes = f"Wiki edit ({mode})\n".encode()
+    output_bytes = f"Output edit ({mode})\n".encode()
+    competing_bytes = b"Competing parked wiki edit\n"
+    number, live, parked = await _park_two_tree_edits(
+        drive_service, agent, drive_settings, wiki_bytes, output_bytes)
+    drive = drive_service.drive
+    wiki = drive_service.state.wiki("starter")
+    real_rename = os.rename
+    live_failed = []
+    restore = drive._restore_without_replace
+
+    def faulty_rename(src, dst, *args, **kwargs):
+        dst_p = Path(dst)
+        if not live_failed and dst_p == live:
+            live_failed.append(True)
+            if mode == "competing_tree":
+                (parked / "wiki").mkdir(mode=0o700)
+                (parked / "wiki/index.md").write_bytes(competing_bytes)
+            raise OSError("Synthetic live rename failure")
+        return real_rename(src, dst, *args, **kwargs)
+
+    def faulty_restore(src, dst):
+        if mode == "rollback_fails" and dst == parked / "wiki":
+            raise OSError("Synthetic rollback rename failure")
+        if mode == "late_competitor" and dst == parked / "output":
+            dst.mkdir()  # Appears after preflight. Plain rename would replace this empty tree.
+        return restore(src, dst)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(os, "rename", faulty_rename)
+        mp.setattr(drive, "_restore_without_replace", faulty_restore)
+        with pytest.raises(OSError, match="Synthetic live rename failure"):
+            drive.materialize(number, wiki, "write")
+
+    # Unresolved stage must NOT have been deleted; competing tree must NOT be overwritten.
+    stages = list(drive.staging.glob(f"view-{number}-starter-*"))
+    assert len(stages) == 1
+    assert (stages[0] / "wiki/index.md").read_bytes() == wiki_bytes
+    if mode == "late_competitor":
+        assert list((parked / "output").iterdir()) == []
+        assert (stages[0] / "output/report.txt").read_bytes() == output_bytes
+    if mode == "competing_tree":
+        assert (parked / "wiki/index.md").read_bytes() == competing_bytes
+        assert not (parked / "output").exists()
+        assert (stages[0] / "output/report.txt").read_bytes() == output_bytes
+    assert drive._park_state_path(number, "starter").exists()
+
+    # Restarting twice must retain the unresolved stage without losing or overwriting edits.
+    Service(drive_settings, LocalForgejo(tmp_path))
+    restarted_2 = Service(drive_settings, LocalForgejo(tmp_path))
+    assert not list(restarted_2.drive.staging.glob(f"view-{number}-starter-*"))
+    assert wiki_bytes in _unpublished_bytes(restarted_2.drive, number, "starter", "index.md")
+    if mode == "competing_tree":
+        restarted_2.drive.materialize(number, wiki, "write")
+        assert (live / "wiki/index.md").read_bytes() != competing_bytes
+    restarted_2.drive.settle(number, "starter")
+    assert output_bytes in _unpublished_bytes(restarted_2.drive, number, "starter", "report.txt")
+    if mode == "competing_tree":
+        assert competing_bytes in _unpublished_bytes(restarted_2.drive, number, "starter", "index.md")
+
+
+@pytest.mark.parametrize("crash_point", [
+    "after_wiki_move",
+    "after_output_move",
+    "output_alone_in_staging",
+    "after_live_rename",
+])
+async def test_parked_restore_process_exit_and_double_restart_preserves_edits(
+        drive_service, agent, drive_settings, tmp_path, monkeypatch, crash_point):
+    wiki_bytes = f"Crash wiki edit ({crash_point})\n".encode()
+    output_bytes = f"Crash output edit ({crash_point})\n".encode()
+    number, live, parked = await _park_two_tree_edits(
+        drive_service, agent, drive_settings, wiki_bytes, output_bytes)
+    drive = drive_service.drive
+    staged = drive.staging / f"view-{number}-starter-{'b' * 32}"
+
+    if crash_point == "after_wiki_move":
+        staged.mkdir(mode=0o755)
+        os.rename(parked / "wiki", staged / "wiki")
+    elif crash_point == "after_output_move":
+        staged.mkdir(mode=0o755)
+        os.rename(parked / "wiki", staged / "wiki")
+        os.rename(parked / "output", staged / "output")
+    elif crash_point == "output_alone_in_staging":
+        staged.mkdir(mode=0o755)
+        os.rename(parked / "output", staged / "output")
+    elif crash_point == "after_live_rename":
+        def crash_before_state_save(*_args):
+            raise OSError("Simulated process exit after live rename")
+
+        with monkeypatch.context() as mp:
+            mp.setattr(drive, "save_view_state", crash_before_state_save)
+            with pytest.raises(OSError, match="Simulated process exit after live rename"):
+                drive.materialize(number, drive_service.state.wiki("starter"), "write")
+        assert live.is_dir() and drive.view_state(number, "starter") is None
+
+    # Restart twice without losing or overwriting anything.
+    Service(drive_settings, LocalForgejo(tmp_path))
+    restarted = Service(drive_settings, LocalForgejo(tmp_path))
+    wiki = restarted.state.wiki("starter")
+    assert restarted.drive.materialize(number, wiki, "write") is True
+
+    wiki_found = (
+        ([ (live / "wiki/index.md").read_bytes() ] if (live / "wiki/index.md").is_file() else [])
+        + _unpublished_bytes(restarted.drive, number, "starter", "index.md")
+    )
+    output_found = (
+        ([ (live / "output/report.txt").read_bytes() ] if (live / "output/report.txt").is_file() else [])
+        + _unpublished_bytes(restarted.drive, number, "starter", "report.txt")
+    )
+    assert wiki_bytes in wiki_found
+    assert output_bytes in output_found
+    assert not list(restarted.drive.staging.glob(f"view-{number}-starter-*"))
+    assert not restarted.drive._park_state_path(number, "starter").exists()
+    assert (await accepted(restarted, "starter", "wiki/index.md")).startswith("# Starter handbook")
+
+
+@pytest.mark.parametrize("next_role", ["read", "none"])
+async def test_parked_restore_revoked_access_keeps_edits_private_from_self_and_others(
+        drive_service, agent, drive_settings, monkeypatch, next_role):
+    from pathlib import Path
+
+    wiki_bytes = f"Revoked wiki secret ({next_role})\n".encode()
+    output_bytes = f"Revoked output secret ({next_role})\n".encode()
+    number, live, parked = await _park_two_tree_edits(
+        drive_service, agent, drive_settings, wiki_bytes, output_bytes)
+    drive = drive_service.drive
+    wiki = drive_service.state.wiki("starter")
+    real_rename = os.rename
+
+    def fail_second(src, dst, *args, **kwargs):
+        if Path(src) == parked / "output":
+            raise OSError("Synthetic second rename failure")
+        return real_rename(src, dst, *args, **kwargs)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(os, "rename", fail_second)
+        with pytest.raises(OSError, match="Synthetic second rename failure"):
+            drive.materialize(number, wiki, "write")
+
+    # Revoke or downgrade access before retry, and ensure another viewer gets a view.
+    await drive_service.add_drive_device("owner", "Owner laptop")
+    await drive_service.share("owner", "starter", "reader", next_role)
+    if next_role == "none":
+        drive.settle(number, "starter")
+        assert not live.exists()
+    else:
+        assert (live / "wiki/index.md").read_bytes() != wiki_bytes
+        assert not (live / "output/report.txt").exists()
+
+    # Revoked writer's bytes stay private in their own unpublished recovery area.
+    assert wiki_bytes in _unpublished_bytes(drive, number, "starter", "index.md")
+    assert output_bytes in _unpublished_bytes(drive, number, "starter", "report.txt")
+
+    # Another viewer never sees the revoked writer's edits.
+    owner_view = view(drive_settings, drive_service, "owner") / "starter"
+    assert (owner_view / "wiki/index.md").read_bytes() != wiki_bytes
+    assert not (owner_view / "output/report.txt").exists()
+    assert (await accepted(drive_service, "starter", "wiki/index.md")).startswith("# Starter handbook")
+
+
+async def test_parked_restore_one_tree_legacy_view_fault_and_retry(
+        drive_service, agent, drive_settings, monkeypatch):
+    from pathlib import Path
+
+    await writer(drive_service, agent)
+    number = person(drive_service, "reader")
+    live = view(drive_settings, drive_service, "reader") / "starter"
+    wiki_bytes = b"Legacy one-tree wiki edit\n"
+    (live / "wiki/index.md").write_bytes(wiki_bytes)
+    state = drive_service.drive.view_state(number, "starter")
+    state["writable_trees"] = False
+    drive_service.drive.save_view_state(number, "starter", state)
+    await drive_service.share("owner", "starter", "reader", "none")
+
+    drive = drive_service.drive
+    parked = drive._park_path(number, "starter")
+    assert (parked / "wiki/index.md").read_bytes() == wiki_bytes
+    assert not (parked / "output").exists()
+
+    wiki = drive_service.state.wiki("starter")
+    real_rename = os.rename
+    failed = []
+
+    def fail_live(src, dst, *args, **kwargs):
+        if not failed and Path(dst) == live:
+            failed.append(True)
+            raise OSError("Synthetic live rename failure")
+        return real_rename(src, dst, *args, **kwargs)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(os, "rename", fail_live)
+        with pytest.raises(OSError, match="Synthetic live rename failure"):
+            drive.materialize(number, wiki, "write")
+
+    # Rollback returns only the original parked wiki/ tree, not freshly copied output/.
+    assert (parked / "wiki/index.md").read_bytes() == wiki_bytes
+    assert not (parked / "output").exists()
+    assert drive._park_state_path(number, "starter").exists()
+
+    assert drive.materialize(number, wiki, "write") is True
+    assert (live / "wiki/index.md").read_bytes() == wiki_bytes
+    assert (live / "output").is_dir()
+    assert not parked.exists()
+    assert not drive._park_state_path(number, "starter").exists()
+
+
+async def test_hosted_recovery_recognizes_output_alone_and_preserves_faulted_unpark(
+        drive_service, agent, monkeypatch):
+    from pathlib import Path
+
+    await prepare(drive_service, agent)
+    hosted = drive_service.drive.hosted
+    hosted.hosted_write_gate = lambda _number: None
+    hosted.person_root(1).mkdir(parents=True, mode=0o700, exist_ok=True)
+    hosted._ensure_person(1)
+
+    # 1. Hosted startup recovery must recognize output/ alone in .staging/ and survive double recovery.
+    output_only_bytes = b"Hosted output-only edit\n"
+    staged = hosted.storage_area(1, "staging") / f"view-wr1-starter-{'c' * 32}"
+    (staged / "output").mkdir(parents=True, mode=0o700)
+    (staged / "output/report.txt").write_bytes(output_only_bytes)
+    hosted.recover_hosted(1)
+    hosted.recover_hosted(1)
+    assert not staged.exists()
+    assert output_only_bytes in _unpublished_bytes(hosted, 1, "starter", "report.txt")
+
+    # 2. Hosted parked restoration survives second-rename and metadata-removal faults on retry.
+    wiki = drive_service.state.wiki("starter")
+    assert hosted.materialize(1, wiki, "write") is True
+    live = hosted.person_root(1) / "starter"
+    wiki_bytes = b"Hosted wiki edit\n"
+    output_bytes = b"Hosted output edit\n"
+    (live / "wiki/index.md").write_bytes(wiki_bytes)
+    (live / "output/report.txt").write_bytes(output_bytes)
+    hosted.withdraw(1, "starter", park=True)
+    parked = hosted._park_path(1, "starter")
+    park_state = hosted._park_state_path(1, "starter")
+    assert (parked / "wiki/index.md").read_bytes() == wiki_bytes
+    assert (parked / "output/report.txt").read_bytes() == output_bytes
+
+    real_rename = os.rename
+    real_unlink = Path.unlink
+    failed_second = []
+    failed_meta = []
+
+    def fail_second(src, dst, *args, **kwargs):
+        if not failed_second and Path(src) == parked / "output":
+            failed_second.append(True)
+            raise OSError("Synthetic hosted second rename failure")
+        return real_rename(src, dst, *args, **kwargs)
+
+    def fail_meta(self_path, *args, **kwargs):
+        if not failed_meta and self_path == park_state:
+            failed_meta.append(True)
+            raise OSError("Synthetic hosted metadata unlink failure")
+        return real_unlink(self_path, *args, **kwargs)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(os, "rename", fail_second)
+        with pytest.raises(OSError, match="Synthetic hosted second rename failure"):
+            hosted.materialize(1, wiki, "write")
+    assert (parked / "wiki/index.md").read_bytes() == wiki_bytes
+    assert (parked / "output/report.txt").read_bytes() == output_bytes
+
+    with monkeypatch.context() as mp:
+        mp.setattr(Path, "unlink", fail_meta)
+        with pytest.raises(OSError, match="Synthetic hosted metadata unlink failure"):
+            hosted.materialize(1, wiki, "write")
+    assert hosted.materialize(1, wiki, "write") is True
+    assert (live / "wiki/index.md").read_bytes() == wiki_bytes
+    assert (live / "output/report.txt").read_bytes() == output_bytes
+    assert not parked.exists()
+    assert not park_state.exists()
+
+
+def _install_revision(service, changes):
+    """Advance the synthetic accepted tree without projecting any person's view."""
+    wiki = service.state.wiki("starter")
+    repo = service.git.sync(wiki)
+    for name, data in changes.items():
+        path = repo / name
+        if data is None:
+            path.unlink()
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+    service.git.run(repo, "add", "--all")
+    service.git.run(repo, "commit", "-m", "Accepted revision")
+    service.git.run(repo, "push", "origin", "HEAD:main")
+    drive = service.drive
+    drive.install("starter", drive.build(wiki, drive.snapshot(wiki)))
+    return wiki
+
+
+@pytest.mark.parametrize("hosted", [False, True])
+@pytest.mark.parametrize("fault", ["unpark", "retry", "later", "mid_sync"])
+async def test_interrupted_sync_never_presents_accepted_reverts_as_edits(
+        drive_service, agent, monkeypatch, hosted, fault):
+    await prepare(drive_service, agent)
+    drive = drive_service.drive.hosted if hosted else drive_service.drive
+    if hosted:
+        drive.hosted_write_gate = lambda _number: None
+        drive.person_root(2).mkdir(parents=True)
+    original = {"wiki/change.md": b"Before\n", "output/remove.txt": b"Before\n", "wiki/add.md": None}
+    wiki = _install_revision(drive_service, {k: v for k, v in original.items() if v})
+    drive.materialize(2, wiki, "write")
+    live = drive.person_root(2) / "starter"
+    (live / "wiki/mine.md").write_bytes(b"My own edit\n")
+    drive.withdraw(2, "starter")
+    if fault == "later":
+        drive.materialize(2, wiki, "write")
+    if fault == "retry":
+        with monkeypatch.context() as mp:
+            def interrupt(*_args):
+                raise OSError("Lost first save")
+            mp.setattr(drive, "save_view_state", interrupt)
+            with pytest.raises(OSError, match="Lost first save"):
+                drive.materialize(2, wiki, "write")
+    _install_revision(drive_service, {"wiki/change.md": b"After\n", "output/remove.txt": None,
+                                     "wiki/add.md": b"Accepted addition\n"})
+    save, place = drive.save_view_state, drive._place
+
+    def fail_save(*args):
+        if (live / "wiki/add.md").exists():
+            raise OSError("Interrupted refresh")
+        return save(*args)
+
+    def fail_mid_sync(*args, **kwargs):
+        placed = place(*args, **kwargs)
+        if args[3] == "wiki/add.md":
+            raise DriveError("Interrupted refresh")
+        return placed
+
+    with monkeypatch.context() as mp:
+        if fault == "mid_sync":
+            mp.setattr(drive, "_place", fail_mid_sync)
+        else:
+            mp.setattr(drive, "save_view_state", fail_save)
+        with pytest.raises((OSError, DriveError), match="Interrupted refresh"):
+            drive.materialize(2, wiki, "write")
+    assert drive.view_state(2, "starter") is None  # A publisher cannot scan the ambiguous view.
+    _install_revision(drive_service, original)
+    for _ in range(2):
+        drive.materialize(2, wiki, "write")
+        state = drive.view_state(2, "starter")
+        assert drive.scan(2, "starter", state)["edits"].keys() <= {"wiki/mine.md"}
+        for path, data in original.items():
+            assert (live / path).read_bytes() == data if data else not (live / path).exists()
+    assert b"My own edit\n" in _unpublished_bytes(drive, 2, "starter", "mine.md")
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+@pytest.mark.parametrize("revoke", [True, False])
+async def test_live_rename_then_raise_preserves_reconstructed_base_through_settle(
+        drive_service, agent, monkeypatch, legacy, revoke):
+    await prepare(drive_service, agent)
+    drive = drive_service.drive
+    wiki = _install_revision(drive_service, {"output/stale.txt": b"Old\n"})
+    drive.materialize(2, wiki, "write")
+    live = drive.person_root(2) / "starter"
+    (live / "wiki/mine.md").write_bytes(b"Private\n")
+    if legacy:
+        state = drive.view_state(2, "starter")
+        state["writable_trees"] = False
+        drive.save_view_state(2, "starter", state)
+    drive.withdraw(2, "starter")
+    if not legacy:
+        # A failed rollback left only wiki/ parked and output/ in private staging.
+        stage = drive.staging / f"view-2-starter-{'f' * 32}"
+        stage.mkdir()
+        os.rename(drive._park_path(2, "starter") / "output", stage / "output")
+        drive.prepare()
+        # An earlier withdrawal may have retired the view before unlinking its state.
+        drive.save_view_state(2, "starter", drive._read_view_state(drive._park_state_path(2, "starter")))
+    _install_revision(drive_service, {"output/stale.txt": None, "output/new.txt": b"New\n"})
+    rename = os.rename
+
+    def interrupt(src, dst, **kwargs):
+        rename(src, dst, **kwargs)
+        if dst == live:
+            raise OSError("Interrupted after publication")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(os, "rename", interrupt)
+        with pytest.raises(OSError, match="Interrupted after publication"):
+            drive.materialize(2, wiki, "write")
+    drive.settle(2, "starter", older_than=0)
+    parked = drive._read_view_state(drive._park_state_path(2, "starter"))
+    assert parked and parked["writable_trees"]
+    assert "output/stale.txt" not in parked["base"]
+    assert parked["base"]["output/new.txt"] == drive.manifest("starter")["files"]["output/new.txt"]
+    _install_revision(drive_service, {"output/new.txt": None, "output/stale.txt": b"Old\n"})
+    drive.materialize(2, wiki, "read" if revoke else "write")
+    if revoke:
+        assert not (live / "wiki/mine.md").exists()
+        assert b"Private\n" in _unpublished_bytes(drive, 2, "starter", "mine.md")
+    else:
+        assert (live / "wiki/mine.md").read_bytes() == b"Private\n"
+        assert not (live / "output/new.txt").exists()
+        assert (live / "output/stale.txt").read_bytes() == b"Old\n"
+        assert drive.scan(2, "starter", drive.view_state(2, "starter"))["edits"].keys() == {"wiki/mine.md"}
+
+
+async def test_nonwriter_parked_state_cannot_restore_private_files(drive_service, agent, drive_settings):
+    number, live, _ = await _park_two_tree_edits(drive_service, agent, drive_settings)
+    drive = drive_service.drive
+    path = drive._park_state_path(number, "starter")
+    drive._save_json(path, {**drive._read_view_state(path), "mode": "read"})
+    drive.materialize(number, drive_service.state.wiki("starter"), "write")
+    assert not (live / "output/report.txt").exists()
+    assert b"Unpublished output artifact\n" in _unpublished_bytes(drive, number, "starter", "report.txt")

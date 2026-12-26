@@ -571,6 +571,13 @@ class Lifecycle:
             if VIEW_GROUP.fullmatch(group) and safe_children(root / group / slug):
                 holders.add(group)
         if self.drive.enabled:
+            # A legacy part stage for notes can also be a full interrupted
+            # restore of notes-wiki. Both owners must wait for recovery.
+            stage = re.compile(r"view-(wr)?([0-9]+)-" + re.escape(slug)
+                               + r"(?:-(?:wiki|raw|reference|output))?-[0-9a-f]{32}")
+            for name in safe_children(self.drive.staging):
+                if match := stage.fullmatch(name):
+                    holders.add((match[1] or "wp") + match[2])
             for group in safe_children(self.drive.retained):
                 if not VIEW_GROUP.fullmatch(group):
                     continue
@@ -794,6 +801,7 @@ class Lifecycle:
 
     def _purge_storage(self, slug):
         self._require_drive_storage(slug)
+        self._check_retained(slug)
         jobs = self.state.purge_jobs(slug)
         # Inventory anonymous rollback/undo and legacy copies while canonical
         # Git ownership still exists; all workspaces must be gone first. Keep
@@ -833,23 +841,7 @@ class Lifecycle:
                 if re.fullmatch(r"w[pr][0-9]+-" + re.escape(slug), name):
                     safe_remove(self.drive.parked, name)
             for name in safe_children(self.drive.staging):
-                view = re.fullmatch(r"view-(?:wr)?[0-9]+-(.+)-[0-9a-f]{32}", name)
-                candidates = set()
-                if view:
-                    identity = view[1]
-                    candidates.add(identity)
-                    for top in ("wiki", "raw", "reference", "output"):
-                        if identity.endswith("-" + top):
-                            candidates.add(identity[:-len(top) - 1])
-                if slug in candidates:
-                    # Legacy staging names have no unambiguous owner marker:
-                    # view-1-notes-wiki-ID can belong to notes OR notes-wiki.
-                    # A retry can finish after the other build drains; never
-                    # erase a neighboring wiki's possible unpublished recovery.
-                    if any(other != slug and self.state.wiki(other) for other in candidates):
-                        raise ContentError("Drive staging identity is ambiguous; finish drive recovery before purging.")
-                    safe_remove(self.drive.staging, name)
-                elif re.fullmatch(re.escape(slug) + r"\.[0-9a-f]{32}", name):
+                if re.fullmatch(re.escape(slug) + r"\.[0-9a-f]{32}", name):
                     safe_remove(self.drive.staging, name)
                 elif re.fullmatch(r"person-(?:wr)?[0-9]+-[0-9a-f]{32}", name):
                     safe_remove(self.drive.staging, f"{name}/{slug}")

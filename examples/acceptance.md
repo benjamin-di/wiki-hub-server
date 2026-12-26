@@ -25,7 +25,8 @@ For a read-only check of an existing collection through an agent, use the smalle
 ## Dated updates, conflicts and unrelated facts
 
 Create separate synthetic UTF-8 sources with these exact statements and submit
-each once. These are new test inputs, not changes to `starter.txt`.
+each once. The [schedule update](schedule-update.txt) is ready to upload.
+Keep `starter.txt` unchanged.
 
 ```text
 schedule-update.txt:

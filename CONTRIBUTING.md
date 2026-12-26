@@ -14,6 +14,9 @@ fixtures free of personal data. Reproduce permission, recovery and publication
 failures with focused tests; retain existing access and source-preservation
 invariants. Report vulnerabilities using [the security policy](SECURITY.md).
 
+Use `python -m wiki_hub.capacity` to measure an explicitly supplied
+synthetic retrieval workload. It does not establish live operating capacity.
+
 ## How changes land
 
 Each public release is exported from a private working repository as one

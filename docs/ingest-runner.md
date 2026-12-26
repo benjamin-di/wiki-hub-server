@@ -4,11 +4,16 @@ The Hub preserves originals, runs the isolated
 [extraction service](extraction-service.md), and prepares a Git worktree before
 calling a model worker. Workers receive no application, Git, or identity
 credentials; the Hub validates and publishes results. Ordinary ingests save
-automatically; failures remain visible with no automatic model retry.
+automatically. A provider failure stays visible and stops the job.
 
 ## Bundled worker (`wiki-runner`)
 
-Calls a fixed Chat Completions endpoint (`store: false`) and returns bounded
+The worker makes one request per run. If generated edits fail citation
+validation, Wiki Hub can request one correction in the same job. Budget for
+a possible second billable model request. This correction happens before
+publication. Wiki Hub does not automatically rerun failed or uncertain jobs.
+
+The worker calls a fixed Chat Completions endpoint (`store: false`) and returns bounded
 JSON edits under `wiki/` and `output/` only (any worker touching `raw/` or
 `reference/` fails the job).
 

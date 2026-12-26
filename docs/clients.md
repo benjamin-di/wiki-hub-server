@@ -2,19 +2,34 @@
 
 ## CLI and local MCP
 
-Install from a release checkout with `uv tool install .` and sign in:
+From the root of an unpacked [release](https://github.com/benjamin-di/wiki-hub-server/releases/latest),
+install the CLI with uv and Python 3.12 or newer. Replace the URL with your
+server's address.
 
 ```sh
+uv tool install .
 wiki --server https://wiki.example.com login
 ```
 
-Windows stores credentials in Credential Manager (no plaintext fallback); store
-clones outside OneDrive. Headless Unix can use an owner-only `WIKI_CONFIG_DIR`.
-Local MCP clients run:
+Windows stores credentials in Credential Manager. On headless Unix, the CLI can
+use an owner-only configuration directory when no OS keyring is available. Git
+credentials are narrowly scoped and never embedded in remote URLs or printed.
+Large Windows sign-in records use multiple credential-manager entries to respect
+its per-entry size limit. Refresh saves a new complete record before replacing the
+previous one. Credentials are never written to a plaintext Windows settings file.
+CI checks login and refresh with synthetic tokens on native Windows.
+
+Keep Windows clones outside OneDrive. Set `WIKI_CONFIG_DIR` to select a
+different private configuration directory. To use your own sign-in in a trusted
+local MCP client, add this server to its configuration and restart the client.
+For unattended automation use a [separate agent](access.md#registered-agents).
 
 ```json
 {"mcpServers": {"wiki-hub": {"command": "wiki", "args": ["mcp"]}}}
 ```
+
+The remote Streamable HTTP endpoint is `/mcp`. OAuth resource metadata is published at
+`/.well-known/oauth-protected-resource/mcp`. Tools return source paths and Git revisions.
 
 ## Consulting and filing through MCP
 
@@ -66,7 +81,32 @@ wiki sync --all --discover --root ~/Wikis --json   # opt-in discovery of missing
   `wiki.exe` for Windows checkouts; keep separate WSL clones on their own
   Linux sign-in.
 
+Local copies start with Markdown and Git LFS pointers. To retrieve an original PDF
+or other source, use its cited `raw/` path with `wiki docs get` and choose a new
+output file. Downloads use the current sign-in, refresh it when needed, and remove
+incomplete files after a failed transfer. Existing output files are never replaced.
+The server verifies original hashes in a private temporary file before serving
+them, keeping application memory bounded for existing large LFS documents.
+
+`wiki sync` on a new read-only clone fetches updates without committing or pushing
+local edits. Local edits stay on the computer. Git stops when an update would
+overwrite them or when the local branch has diverged. Writable clones keep the
+normal commit/merge/push workflow and stop for unresolved conflicts.
+
+Use `wiki sync --all --root ~/Wikis --json` to synchronize the managed copies
+directly inside a folder. Each copy uses its own saved server/credential, current
+copy permission and OS lock. Other repositories are skipped. A failed copy does
+not prevent the others from being checked, and the command returns failure if
+any copy fails. Add `--discover` to create missing eligible copies from your
+signed-in server first. Readers and contributors get read-only copies. Discovery
+preserves existing folders, skips wikis whose copy policy disallows it and never
+grants access. Without this flag, batch sync only updates existing copies.
+
+See [copy permissions and recovery](access.md#local-copies) if sync stops after a change of access.
+
 ## Hosted Claude, ChatGPT, and MCP gateway
+
+### Connect Claude or ChatGPT
 
 For direct OAuth connectors pointing to `https://wiki.example.com/mcp`, use a
 public PKCE client (no secret) with scopes `openid offline_access wiki:access`:
@@ -75,6 +115,8 @@ public PKCE client (no secret) with scopes `openid offline_access wiki:access`:
 |---|---|---|
 | Claude | `wiki-claude` | `https://claude.ai/api/mcp/auth_callback` |
 | ChatGPT | `wiki-chatgpt` | `https://chatgpt.com/connector_platform_oauth_redirect` |
+
+### Gateway setup
 
 For an authenticated MCP gateway, set `WIKI_GATEWAY_BEARER_TOKENS` (dedicated
 32+ char secret, comma-separated for rotation) and optional
@@ -112,6 +154,8 @@ subject (`wiki whoami`).
 - **Offboarding:** Run `wiki user suspend SUBJECT` alongside provider
   disablement; provider removal alone leaves issued tokens valid until expiry.
 
+See [access and recovery](access.md) for credential rotation, agent limits and pending changes.
+
 ## Maintenance, ownership, and Trash
 
 - **Instruction-only maintenance:** `wiki_maintain(wiki, instructions, submission_id)`
@@ -127,3 +171,16 @@ subject (`wiki whoami`).
 - **Interrupted creation attempts:** Inspect or retire pre-catalog failures with
   `wiki creation-attempt list|inspect|retire`; retirement clears title/purpose
   and keeps the canonical name reserved, without claiming backend cleanup.
+
+For maintenance, an explicitly granted agent also needs its owner's current
+write access. The worker preserves originals and references under the same
+citation and publication checks. Reference backfill reports publication and
+failure for each file. `wiki_undo_ingest` can undo only the caller's eligible
+latest completed job. Inspect an uncertain reply before taking further action.
+
+## History and rollback
+
+Run `wiki log WIKI` to inspect accepted changes. Use `wiki read WIKI PATH
+--revision COMMIT` to check an earlier page first. With write access,
+`wiki rollback WIKI COMMIT` restores that revision in a new commit, preserving
+the history. Check for other people's changes before rolling back a whole wiki.

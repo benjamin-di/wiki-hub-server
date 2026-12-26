@@ -4,6 +4,45 @@ Run one application worker. SQLite records accepted revisions and marks
 unfinished jobs `interrupted` on restart; inspect failed/uncertain jobs before
 resubmitting (never auto-rerun model work).
 
+## How the services fit together
+
+```mermaid
+flowchart LR
+    Clients[Browser, CLI and MCP clients] --> Hub[Wiki Hub]
+    Identity[Identity provider] --> Hub
+    Hub --> Git[Forgejo and Git LFS]
+    Hub --> Extractor[Document extraction]
+    Hub --> Worker[Model worker]
+    Worker --> Model[Configured model endpoint]
+```
+
+## Server configuration
+
+The server requires `WIKI_PUBLIC_URL`, `OIDC_ISSUER`, `WIKI_OIDC_CLIENT_ID`,
+`WIKI_OWNER_SUBJECT`, `FORGEJO_URL`, `FORGEJO_PUBLIC_URL`, `FORGEJO_USERNAME`,
+`FORGEJO_PASSWORD`, `WIKI_INGEST_URL`, and `WIKI_EXTRACTION_URL`. `OIDC_JWKS_URL` may point to the provider's
+internal key endpoint. Token issuer and audience checks still use the public URLs.
+`WIKI_STATE_DIR` and `WIKI_WORKSPACE_DIR` contain persistent state and working copies.
+The server serializes imports within each wiki.
+Source parsing requires a separately capped [extraction service](extraction-service.md).
+The optional [document reader](reader.md) (`wiki-reader`) takes `WIKI_READER_EXTRACTION_URL`,
+`WIKI_READER_MODEL_BASE_URL`, `WIKI_READER_MODEL` (required), `WIKI_READER_MODEL_KEY_FILE`
+(optional API key file), `WIKI_READER_TOKENS_FILE` (caller tokens),
+`WIKI_READER_MAX_INFLIGHT` (default `2`) and `WIKI_READER_PORT` (default `8300`).
+
+The optional [similarity service](search.md#search-by-meaning) (`wiki-embedder`) takes
+`WIKI_EMBEDDER_PORT` (default `8400`), `WIKI_EMBEDDER_THREADS` (default `4`) and
+`WIKI_EMBEDDER_MODEL_DIR`. Point the server at it with `WIKI_EMBEDDER_URL`.
+
+`/health` reports process availability. It does not prove provider access or model
+quality. After deployment, check login, Git/LFS, a real ingest, source-backed retrieval,
+rollback and a populated restore separately. Interrupted jobs remain visible after a
+restart. An indexing failure cannot undo an accepted Git commit.
+
+API and MCP reads recheck access after waiting for repository work and
+before returning content, including original-source downloads. People may keep
+downloaded content. See [access and recovery](access.md).
+
 ## Backup and restore
 
 Stop writes (application, Forgejo, and SMB if enabled) for a consistent

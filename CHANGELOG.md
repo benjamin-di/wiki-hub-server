@@ -2,6 +2,19 @@
 
 All notable changes are recorded here. This project follows Semantic Versioning.
 
+## [7.1.6] - 2026-12-26
+
+### Fixed
+
+- The self-hosting guide now starts from a release archive and the matching prebuilt image. Building from source requires a Git checkout.
+- The first-use guide shows how to check a changed schedule against two sources, wait for a successful import and read a specific revision.
+- Clarified when the model worker can make a second request to correct citations. Moved access recovery and copy management into the documentation.
+
+### Upgrade
+
+- Action required: none.
+- Rollback: compatible with `7.1.5`. No changes to application state or configuration.
+
 ## [7.1.5] - 2026-12-23
 
 ### Security

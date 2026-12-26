@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
       matrix:
@@ -21,16 +21,27 @@ jobs:
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
       - uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils
-      - run: uv python install '${{ matrix.python }}'
+        with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+      - name: Install poppler-utils and Python in parallel
+        run: |
+          set -euo pipefail
+          (sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils) &
+          apt_pid=$!
+          uv python install '${{ matrix.python }}'
+          wait "$apt_pid"
       - run: git lfs version
       - run: make check
   browser:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
       - uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990
+        with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
       - run: uv sync --locked --python 3.12
       - run: git lfs version
       - run: uv run --locked playwright install --with-deps chromium
@@ -48,6 +59,9 @@ jobs:
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
       - uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990
+        with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
       - run: >-
           uv run --locked --python 3.13 pytest tests/test_windows_credentials.py tests/test_credentials.py
           tests/test_git_auth.py tests/test_copy_lock.py tests/test_credential_lock.py
